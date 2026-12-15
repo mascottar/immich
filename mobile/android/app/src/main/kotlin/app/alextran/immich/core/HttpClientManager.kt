@@ -239,6 +239,14 @@ object HttpClientManager {
       val urlsChanged = Json.encodeToString(serverUrls) != prefs.getString(PREFS_SERVER_URLS, null)
 
       headers = newHeaders
+      if (serverUrls.isEmpty() && token == null) {
+        cookieJar.clearAll()
+        try {
+          if (initialized) {
+            client.cache?.evictAll()
+          }
+        } catch (_: Exception) {}
+      }
       cookieJar.setServerUrls(serverUrls)
 
       if (headersChanged || urlsChanged) {
@@ -248,21 +256,16 @@ object HttpClientManager {
         }
       }
 
-      if (token != null) {
+      if (token != null && token.isNotEmpty()) {
         val url = serverUrls.firstNotNullOfOrNull { it.toHttpUrlOrNull() } ?: return
-        val expiry = System.currentTimeMillis() + COOKIE_EXPIRY_DAYS * 24 * 60 * 60 * 1000
-        val values = mapOf(
-          AuthCookie.ACCESS_TOKEN to token,
-          AuthCookie.IS_AUTHENTICATED to "true",
-          AuthCookie.AUTH_TYPE to "password",
-        )
-        cookieJar.saveFromResponse(url, values.map { (cookie, value) ->
-          Cookie.Builder().name(cookie.cookieName).value(value).domain(url.host).path("/").expiresAt(expiry)
-            .apply {
-              if (url.isHttps) secure()
-              if (cookie.httpOnly) httpOnly()
-            }.build()
-        })
+        val tokenChanged = cookieJar.replaceAuthCookies(url, token)
+        if (tokenChanged) {
+          try {
+            if (initialized) {
+              client.cache?.evictAll()
+            }
+          } catch (_: Exception) {}
+        }
       }
     }
   }
@@ -437,6 +440,38 @@ object HttpClientManager {
     fun init(prefs: SharedPreferences) {
       this.prefs = prefs
       restore()
+    }
+
+    @Synchronized
+    fun clearAll() {
+      store.clear()
+      prefs?.edit { remove(PREFS_COOKIES) }
+    }
+
+    @Synchronized
+    fun replaceAuthCookies(url: HttpUrl, token: String): Boolean {
+      val existingToken = store.firstOrNull {
+        it.name == AuthCookie.ACCESS_TOKEN.cookieName && it.domain == url.host
+      }?.value
+      val changed = existingToken != token
+      store.removeAll { it.name in AuthCookie.names }
+      val expiry = System.currentTimeMillis() + COOKIE_EXPIRY_DAYS * 24 * 60 * 60 * 1000
+      val values = mapOf(
+        AuthCookie.ACCESS_TOKEN to token,
+        AuthCookie.IS_AUTHENTICATED to "true",
+        AuthCookie.AUTH_TYPE to "password",
+      )
+      val newCookies = values.map { (cookie, value) ->
+        Cookie.Builder().name(cookie.cookieName).value(value).domain(url.host).path("/").expiresAt(expiry)
+          .apply {
+            if (url.isHttps) secure()
+            if (cookie.httpOnly) httpOnly()
+          }.build()
+      }
+      store.addAll(newCookies)
+      syncAuthCookies()
+      persist()
+      return changed
     }
 
     @Synchronized
