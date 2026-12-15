@@ -2,8 +2,12 @@ package app.alextran.immich
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.ext.SdkExtensions
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import app.alextran.immich.background.BackgroundEngineLock
 import app.alextran.immich.background.BackgroundWorkerApiImpl
 import app.alextran.immich.background.BackgroundWorkerFgHostApi
@@ -27,12 +31,51 @@ import app.alextran.immich.sync.NativeSyncApiImpl30
 import app.alextran.immich.viewintent.ViewIntentPlugin
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
     registerPlugins(this, flutterEngine)
     flutterEngine.plugins.add(PasskeyPlugin())
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.immich.multi/updater")
+      .setMethodCallHandler { call, result ->
+        if (call.method == "installApk") {
+          val filePath = call.argument<String>("filePath")
+          if (filePath.isNullOrBlank()) {
+            result.error("INVALID_ARG", "Missing filePath", null)
+            return@setMethodCallHandler
+          }
+          try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+              val settingsIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              }
+              startActivity(settingsIntent)
+              result.success("permission_required")
+              return@setMethodCallHandler
+            }
+            val apkFile = File(filePath)
+            val contentUri = FileProvider.getUriForFile(
+              this,
+              "${applicationContext.packageName}.updater.fileprovider",
+              apkFile,
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+              setDataAndType(contentUri, "application/vnd.android.package-archive")
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(installIntent)
+            result.success("started")
+          } catch (e: Exception) {
+            result.error("INSTALL_FAILED", e.message, null)
+          }
+        } else {
+          result.notImplemented()
+        }
+      }
   }
 
   override fun onNewIntent(intent: Intent) {
