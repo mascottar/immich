@@ -1197,9 +1197,9 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pic-scale"
-version = "0.7.14"
+version = "0.7.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d76fd225dc3b8f089eaac369a74f57f557faffbd5da109ddd4e011010ab3ca10"
+checksum = "63e8eae12c5cbac280532217d2ef10211d4a97fd25b15cfdbb42803a2aed64c2"
 dependencies = [
  "num-traits",
  "pxfm",
