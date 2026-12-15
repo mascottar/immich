@@ -22,12 +22,17 @@ class SettingsRepository extends CachedKeyValueRepository<SettingsKey, AppConfig
   }
 
   static Future<SettingsRepository> ensureInitialized(Drift db) async {
-    if (_instance == null) {
+    if (_instance == null || !identical(_instance!._db, db)) {
       final instance = SettingsRepository._(db);
       await instance.refresh();
       _instance = instance;
     }
     return _instance!;
+  }
+
+  /// Detaches the cached singleton without erasing persisted DB rows (used when switching accounts).
+  static void detach() {
+    _instance = null;
   }
 
   @visibleForTesting

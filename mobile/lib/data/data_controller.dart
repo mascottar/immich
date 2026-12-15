@@ -6,6 +6,7 @@ import 'package:immich_mobile/data/server/activity.dart';
 import 'package:immich_mobile/data/server/person.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
+import 'package:immich_mobile/multi_account/account_registry.dart';
 import 'package:openapi/api.dart';
 import 'package:sqlite3/common.dart';
 
@@ -23,7 +24,8 @@ class DataController {
   static Future<(DataController, bool)> init({required ApiClient apiClient, bool disableStoreWatching = false}) async {
     await configureSqliteCache();
 
-    final (db, updatePool) = await openSqliteConnectionWithUpdatePool(name: 'immich');
+    final dbName = await AccountRegistry.resolveActiveDbName();
+    final (db, updatePool) = await openSqliteConnectionWithUpdatePool(name: dbName);
     final drift = Drift.sqlite(db, updatePool);
 
     final (logDb, wasRecreated) = await _openLoggerDatabase();
