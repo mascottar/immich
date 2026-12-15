@@ -1,0 +1,70 @@
+name: Sync Upstream Immich Release
+
+on:
+  schedule:
+    # Check weekly on Mondays at 03:00 UTC
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: 'Specific upstream immich tag (leave empty for latest release)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout multi-account branch
+        uses: actions/checkout@v4
+        with:
+          ref: multi-account
+          fetch-depth: 0
+
+      - name: Find latest upstream release tag
+        id: upstream
+        run: |
+          if [ -n "${{ inputs.upstream_tag }}" ]; then
+            TAG="${{ inputs.upstream_tag }}"
+          else
+            TAG=$(curl -fsSL https://api.github.com/repos/immich-app/immich/releases/latest | jq -r '.tag_name')
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Latest upstream Immich release: ${TAG}"
+
+      - name: Attempt merge from upstream tag
+        id: merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.upstream.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/immich-app/immich.git || true
+          git fetch upstream "refs/tags/${TAG}:refs/tags/${TAG}" --depth=50
+
+          if git merge-base --is-ancestor "${TAG}" HEAD 2>/dev/null; then
+            echo "Already up to date with ${TAG}"
+            exit 0
+          fi
+
+          BRANCH="sync-upstream-${TAG}"
+          git checkout -b "${BRANCH}"
+
+          if git merge --no-edit "${TAG}"; then
+            git push -u origin "${BRANCH}" --force
+            gh pr create \
+              --base multi-account \
+              --head "${BRANCH}" \
+              --title "chore: sync upstream Immich ${TAG}" \
+              --body "อัปเดตโค้ดฐานจาก Immich ต้นฉบับ \`${TAG}\` อัตโนมัติ (ไม่พบ Merge Conflict) เมื่อ Merge แล้วระบบจะบิลด์ .apk ใหม่ขึ้น GitHub Releases อัตโนมัติครับ" || true
+          else
+            echo "::warning::Merge conflict detected when syncing ${TAG}. Manual conflict resolution needed."
+            git merge --abort || true
+            exit 1
+          fi

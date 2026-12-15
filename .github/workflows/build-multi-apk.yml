@@ -1,0 +1,140 @@
+name: Build Immich Multi-Account APK
+
+on:
+  push:
+    branches:
+      - multi-account
+    paths:
+      - 'mobile/**'
+      - 'native/**'
+      - '.github/workflows/build-multi-apk.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v3.4.2-multi.1). Leave empty for auto tag.'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Publish APK to GitHub Releases (for In-App Updater)'
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: build-multi-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Build Android APK (Multi-Account)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: version
+        shell: bash
+        run: |
+          BASE_VER=$(grep '^version:' mobile/pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="v${BASE_VER}-multi.${{ github.run_number }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "base_ver=${BASE_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Rust cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: multi-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'native/Cargo.lock') }}
+          restore-keys: |
+            multi-rust-${{ runner.os }}-
+
+      - name: Setup Mise (Flutter, Java, Node, Rust)
+        uses: jdx/mise-action@v2
+        with:
+          working_directory: ./mobile
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Restore Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            mobile/android/.gradle
+          key: multi-gradle-${{ runner.os }}-${{ hashFiles('mobile/android/**/*.gradle*', 'mobile/android/gradle/libs.versions.toml') }}
+          restore-keys: |
+            multi-gradle-${{ runner.os }}-
+
+      - name: Configure Release Keystore (if Secrets are set)
+        working-directory: ./mobile
+        env:
+          KEY_JKS: ${{ secrets.KEY_JKS }}
+        run: |
+          if [ -n "$KEY_JKS" ]; then
+            printf "%s" "$KEY_JKS" | base64 -d > android/key.jks
+            echo "Using release signing keystore from GitHub Secrets"
+          else
+            echo "No KEY_JKS secret found; falling back to debug signing config"
+          fi
+
+      - name: Install Mobile Dependencies
+        run: mise //mobile:install:ci
+
+      - name: Generate OpenAPI, Drift, Pigeon & Translations
+        run: mise //mobile:codegen
+
+      - name: Verify Multi-Account Dart Analysis
+        working-directory: ./mobile
+        run: dart analyze lib/multi_account lib/main.dart lib/data/data_controller.dart lib/entities/store.entity.dart lib/infrastructure/repositories/settings.repository.dart lib/providers/auth.provider.dart lib/widgets/common/app_bar_dialog/app_bar_dialog.dart lib/widgets/forms/login/login_form.dart
+
+      - name: Build Universal Release APK
+        working-directory: ./mobile
+        env:
+          ALIAS: ${{ secrets.ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          flutter build apk --release \
+            --dart-define=UPDATE_REPO=${{ github.repository }} \
+            --dart-define=MULTI_BUILD_TAG=${{ steps.version.outputs.tag }}
+
+          mkdir -p dist-apk
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-apk/immich-multi-${{ steps.version.outputs.tag }}-universal.apk"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: immich-multi-${{ steps.version.outputs.tag }}-apk
+          path: mobile/dist-apk/*.apk
+
+      - name: Publish GitHub Release for In-App Updater
+        if: ${{ github.event_name == 'push' || inputs.publish_release != false }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Immich Multi-Account ${{ steps.version.outputs.tag }}
+          body: |
+            ### Immich Multi-Account for Android Tablet (`${{ steps.version.outputs.tag }}`)
+            - ฐานโค้ดจาก Immich ต้นฉบับ `v${{ steps.version.outputs.base_ver }}`
+            - รองรับหลายบัญชีแบบแยกฐานข้อมูล SQLite (`DB-per-Account`) สลับได้ทันทีโดยไม่ล้างแคช
+            - ใช้ UI เดิมของ Immich 100% เพิ่มเฉพาะส่วนสลับบัญชีและ In-App Updater ในหน้าต่างโปรไฟล์
+            - ติดตั้งคู่กับแอป Immich ทางการได้ (`app.alextran.immich.multi`)
+          files: mobile/dist-apk/*.apk
+          make_latest: true
