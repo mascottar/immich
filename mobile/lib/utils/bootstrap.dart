@@ -67,6 +67,10 @@ abstract final class Bootstrap {
     final endpoint = Store.tryGet(StoreKey.serverEndpoint);
     if (endpoint != null && endpoint.isNotEmpty) {
       apiService.setEndpoint(endpoint);
+      final accessToken = Store.tryGet(StoreKey.accessToken);
+      if (accessToken != null && accessToken.isNotEmpty) {
+        await apiService.updateHeaders();
+      }
     }
 
     // Take DataController's logging DB and register it with the logging service

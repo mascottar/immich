@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_udid/flutter_udid.dart';
@@ -187,14 +186,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
     );
 
     final serverUrl = Store.tryGet(StoreKey.serverUrl) ?? serverEndpoint;
-    unawaited(
-      AccountRegistry.recordSignedInAccount(
-        userId: user.id,
-        name: user.name,
-        email: user.email,
-        serverUrl: serverUrl,
-        serverEndpoint: serverEndpoint,
-      ),
+    await AccountRegistry.recordSignedInAccount(
+      userId: user.id,
+      name: user.name,
+      email: user.email,
+      serverUrl: serverUrl,
+      serverEndpoint: serverEndpoint,
     );
 
     return true;

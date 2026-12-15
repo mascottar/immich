@@ -24,7 +24,7 @@ import 'package:immich_mobile/utils/migration.dart';
 import 'package:logging/logging.dart';
 
 /// Provider exposing the current [AccountRegistry] snapshot for UI widgets.
-final accountRegistryProvider = FutureProvider<AccountRegistry>((ref) {
+final accountRegistryProvider = FutureProvider.autoDispose<AccountRegistry>((ref) {
   return AccountRegistry.load();
 });
 

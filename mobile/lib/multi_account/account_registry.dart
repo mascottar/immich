@@ -71,9 +71,18 @@ class AccountRegistry {
     final registry = await load();
     final now = DateTime.now();
     final activeIdx = registry.accounts.indexWhere((a) => a.id == registry.activeAccountId);
+    final wasAlreadySignedIn = activeIdx >= 0 && registry.accounts[activeIdx].isSignedIn;
 
     if (activeIdx >= 0) {
-      registry.accounts[activeIdx] = registry.accounts[activeIdx].copyWith(
+      final existing = registry.accounts[activeIdx];
+      // Safety guard: never overwrite an existing signed-in slot with a different userId
+      if (existing.isSignedIn && existing.userId != null && existing.userId!.isNotEmpty && existing.userId != userId) {
+        _log.warning(
+          'Ignoring mismatched userId ($userId) for active account slot ${existing.id} (${existing.userId})',
+        );
+        return registry;
+      }
+      registry.accounts[activeIdx] = existing.copyWith(
         userId: userId,
         name: name,
         email: email,
@@ -96,25 +105,27 @@ class AccountRegistry {
       registry.activeAccountId = created.id;
     }
 
-    // Deduplicate if the same userId + serverEndpoint existed in another slot
-    final normalizedEndpoint = serverEndpoint.trim().toLowerCase();
-    final duplicates = registry.accounts
-        .where(
-          (a) =>
-              a.id != registry.activeAccountId &&
-              a.isSignedIn &&
-              a.userId == userId &&
-              a.serverEndpoint.trim().toLowerCase() == normalizedEndpoint,
-        )
-        .toList();
+    // Only deduplicate when a freshly added (previously unsigned) slot logs into an already-saved account
+    if (!wasAlreadySignedIn) {
+      final normalizedEndpoint = serverEndpoint.trim().toLowerCase();
+      final duplicates = registry.accounts
+          .where(
+            (a) =>
+                a.id != registry.activeAccountId &&
+                a.isSignedIn &&
+                a.userId == userId &&
+                a.serverEndpoint.trim().toLowerCase() == normalizedEndpoint,
+          )
+          .toList();
 
-    for (final dup in duplicates) {
-      registry.accounts.removeWhere((a) => a.id == dup.id);
-      if (dup.dbName != registry.activeAccount.dbName) {
-        try {
-          await deleteSqliteDatabase(name: dup.dbName);
-        } catch (error) {
-          _log.warning('Could not delete duplicate account DB ${dup.dbName}: $error');
+      for (final dup in duplicates) {
+        registry.accounts.removeWhere((a) => a.id == dup.id);
+        if (dup.dbName != registry.activeAccount.dbName) {
+          try {
+            await deleteSqliteDatabase(name: dup.dbName);
+          } catch (error) {
+            _log.warning('Could not delete duplicate account DB ${dup.dbName}: $error');
+          }
         }
       }
     }
