@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_udid/flutter_udid.dart';
@@ -10,6 +11,7 @@ import 'package:immich_mobile/domain/services/user.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/models/auth/auth_state.model.dart';
 import 'package:immich_mobile/models/auth/login_response.model.dart';
+import 'package:immich_mobile/multi_account/account_registry.dart';
 import 'package:immich_mobile/providers/api.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/user.provider.dart';
@@ -182,6 +184,17 @@ class AuthNotifier extends StateNotifier<AuthState> {
       isAuthenticated: true,
       name: user.name,
       isAdmin: user.isAdmin,
+    );
+
+    final serverUrl = Store.tryGet(StoreKey.serverUrl) ?? serverEndpoint;
+    unawaited(
+      AccountRegistry.recordSignedInAccount(
+        userId: user.id,
+        name: user.name,
+        email: user.email,
+        serverUrl: serverUrl,
+        serverEndpoint: serverEndpoint,
+      ),
     );
 
     return true;

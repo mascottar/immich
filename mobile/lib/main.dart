@@ -14,12 +14,12 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/constants/locales.dart';
-import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/services/background_worker.service.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/codegen_loader.g.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:immich_mobile/multi_account/account_session_host.dart';
 import 'package:immich_mobile/pages/common/splash_screen.page.dart';
 import 'package:immich_mobile/platform/background_worker_lock_api.g.dart';
 import 'package:immich_mobile/platform/native_sync_api.g.dart';
@@ -68,8 +68,9 @@ void main() async {
     await migrateDatabaseIfNeeded(dataController.db, NativeSyncApi(), PermissionApi());
 
     runApp(
-      ProviderScope(
-        overrides: Store.overrideWith(dataController: dataController, apiService: apiService),
+      MultiAccountAppHost(
+        initialDataController: dataController,
+        initialApiService: apiService,
         child: const MainWidget(),
       ),
     );

@@ -7,16 +7,16 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/models/server_info/server_disk_info.model.dart';
+import 'package:immich_mobile/multi_account/account_session_host.dart';
+import 'package:immich_mobile/multi_account/in_app_updater.dart';
+import 'package:immich_mobile/multi_account/multi_account_profile_section.dart';
 import 'package:immich_mobile/pages/common/settings.page.dart';
-import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/providers/backup/backup_server.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/readonly_mode.provider.dart';
 import 'package:immich_mobile/providers/locale_provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
-import 'package:immich_mobile/providers/websocket.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/utils/bytes_units.dart';
-import 'package:immich_mobile/widgets/common/app_bar_dialog/app_bar_profile_info.dart';
 import 'package:immich_mobile/widgets/common/app_bar_dialog/app_bar_server_info.dart';
 import 'package:immich_mobile/widgets/common/confirm_dialog.dart';
 import 'package:immich_mobile/widgets/common/immich_logo.dart';
@@ -36,6 +36,7 @@ class ImmichAppBarDialog extends HookConsumerWidget {
     final user = ref.watch(currentUserProvider);
     final isLoggingOut = useState(false);
     final isReadonlyModeEnabled = ref.watch(readonlyModeProvider);
+    final latestRelease = ref.watch(latestAppReleaseProvider).valueOrNull;
 
     useEffect(() {
       unawaited(ref.read(backupServerProvider.notifier).updateDiskInfo());
@@ -108,6 +109,28 @@ class ImmichAppBarDialog extends HookConsumerWidget {
       );
     }
 
+    ListTile buildAppUpdateButton() {
+      final hasUpdate = latestRelease?.isNewer == true;
+      return buildActionButton(
+        Icons.system_update_outlined,
+        'อัปเดตแอป',
+        () => unawaited(showAppUpdateDialog(context, initialRelease: latestRelease)),
+        trailing: hasUpdate
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.green.withAlpha(40),
+                  borderRadius: const BorderRadius.all(Radius.circular(10)),
+                ),
+                child: Text(
+                  '${latestRelease!.tagName} ใหม่',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.green.shade400),
+                ),
+              )
+            : null,
+      );
+    }
+
     ListTile buildSignOutButton() {
       return buildActionButton(
         Icons.logout_rounded,
@@ -127,17 +150,13 @@ class ImmichAppBarDialog extends HookConsumerWidget {
                   ok: context.t.yes,
                   onOk: () async {
                     isLoggingOut.value = true;
-                    await ref.read(authProvider.notifier).logout().whenComplete(() => isLoggingOut.value = false);
-                    if (!context.mounted) {
-                      return;
+                    try {
+                      await MultiAccountController.instance.signOutCurrentAccount(ref);
+                    } finally {
+                      if (context.mounted) {
+                        isLoggingOut.value = false;
+                      }
                     }
-
-                    ref.read(websocketProvider.notifier).disconnect();
-                    if (!context.mounted) {
-                      return;
-                    }
-
-                    unawaited(context.replaceRoute(const LoginRoute()));
                   },
                 );
               },
@@ -278,7 +297,7 @@ class ImmichAppBarDialog extends HookConsumerWidget {
                   margin: const EdgeInsets.only(left: 12, right: 12, bottom: 8),
                   child: Column(
                     children: [
-                      const AppBarProfileInfoBox(),
+                      const MultiAccountProfileSection(),
                       Divider(thickness: 4, color: context.colorScheme.surfaceContainer),
                       buildStorageInformation(),
                       Divider(thickness: 4, color: context.colorScheme.surfaceContainer),
@@ -289,6 +308,7 @@ class ImmichAppBarDialog extends HookConsumerWidget {
                 if (isReadonlyModeEnabled) buildReadonlyMessage(),
                 buildAppLogButton(),
                 buildFreeUpSpaceButton(),
+                buildAppUpdateButton(),
                 buildSettingButton(),
                 buildSignOutButton(),
                 buildFooter(),
