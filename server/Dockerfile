@@ -1,4 +1,4 @@
-FROM ghcr.io/immich-app/base-server-dev:202612070947@sha256:1b2038a667a298c943d8d9b9966029a73319a3b6b08b808edf5573b0b5e04a34 AS builder
+FROM ghcr.io/immich-app/base-server-dev:202612142237@sha256:9864eecfd97dc05e62184f3f901738966057d4b9f3731da3a5cbee72c5986285 AS builder
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
   CI=1 \
   COREPACK_HOME=/tmp \
@@ -29,7 +29,7 @@ RUN --mount=type=cache,id=pnpm,target=/buildcache/pnpm-store pnpm --filter @immi
 COPY ./packages/plugin-sdk ./packages/plugin-sdk/
 RUN --mount=type=cache,id=pnpm,target=/buildcache/pnpm-store pnpm --filter @immich/plugin-sdk build
 
-FROM ghcr.io/immich-app/base-server-dev:202612070947@sha256:1b2038a667a298c943d8d9b9966029a73319a3b6b08b808edf5573b0b5e04a34 AS rust
+FROM ghcr.io/immich-app/base-server-dev:202612142237@sha256:9864eecfd97dc05e62184f3f901738966057d4b9f3731da3a5cbee72c5986285 AS rust
 
 COPY --from=ghcr.io/jdx/mise:2026.12.5@sha256:afb28a46627138fce24ecdb91bf0747ace1f2b23285c2fa3a4d1c2d537036b50 /usr/local/bin/mise /usr/local/bin/mise
 COPY ./mise.toml ./mise.lock /usr/src/app/
@@ -116,7 +116,7 @@ RUN --mount=type=cache,id=pnpm,target=/buildcache/pnpm-store \
   --mount=type=cache,id=mise-tools-${TARGETPLATFORM},target=/buildcache/mise \
   mise //:plugins
 
-FROM ghcr.io/immich-app/base-server-prod:202612070947@sha256:fde609e15f1d38f88597ef126cdd4d53ac6ded45a56ebf9d4f546fa3814dae7a
+FROM ghcr.io/immich-app/base-server-prod:202612142237@sha256:39f3fc34bef482739c5803accc7e5d9cd19f9cd5ccd67d3de34fe9479062885a
 
 WORKDIR /usr/src/app
 ENV NODE_ENV=production \
