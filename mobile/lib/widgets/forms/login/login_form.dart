@@ -17,6 +17,7 @@ import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/models/auth/login_response.model.dart';
+import 'package:immich_mobile/multi_account/account_session_host.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/feature_message.provider.dart';
@@ -77,6 +78,7 @@ class LoginForm extends HookConsumerWidget {
     final logoAnimationController = useAnimationController(duration: const Duration(seconds: 60));
     unawaited(logoAnimationController.repeat());
     final serverInfo = ref.watch(serverInfoProvider);
+    final savedOtherAccounts = ref.watch(accountRegistryProvider).valueOrNull?.otherSignedInAccounts ?? const [];
     final warningMessage = useState<String?>(null);
     final loginFormKey = GlobalKey<FormState>();
     final ValueNotifier<String?> serverEndpoint = useState<String?>(null);
@@ -497,6 +499,15 @@ class LoginForm extends HookConsumerWidget {
                   variant: ImmichVariant.ghost,
                   onPressed: () => context.pushRoute(const SettingsRoute()),
                 ),
+                if (savedOtherAccounts.isNotEmpty)
+                  ImmichTextButton(
+                    labelText: 'กลับไปบัญชี ${savedOtherAccounts.first.displayLabel}',
+                    icon: Icons.switch_account_outlined,
+                    variant: ImmichVariant.ghost,
+                    onPressed: () => unawaited(
+                      MultiAccountController.instance.switchToAccount(ref, savedOtherAccounts.first.id),
+                    ),
+                  ),
               ],
             ),
           )
