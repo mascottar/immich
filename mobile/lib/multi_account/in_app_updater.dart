@@ -181,7 +181,7 @@ class InAppUpdaterService {
       final total = response.contentLength ?? release.apkSizeBytes ?? 0;
       final tempDir = await getTemporaryDirectory();
       final updateDir = Directory(p.join(tempDir.path, 'app_updates'));
-      if (!await updateDir.exists()) {
+      if (!updateDir.existsSync()) {
         await updateDir.create(recursive: true);
       }
 

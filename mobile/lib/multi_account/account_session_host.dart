@@ -192,9 +192,9 @@ class _MultiAccountAppHostState extends State<MultiAccountAppHost> {
     }
     await Future<void>.delayed(const Duration(milliseconds: 80));
 
-    // 3. Clear shared HTTP cookies & Flutter image cache so nothing leaks across accounts
+    // 3. Clear shared HTTP headers/token & Flutter image cache so nothing leaks across accounts
     try {
-      await networkApi.clearCookies();
+      await networkApi.setRequestHeaders(const {}, const [], null);
     } catch (_) {}
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();

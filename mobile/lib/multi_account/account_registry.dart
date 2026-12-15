@@ -28,7 +28,7 @@ class AccountRegistry {
   static Future<AccountRegistry> load() async {
     try {
       final file = await _registryFile();
-      if (await file.exists()) {
+      if (file.existsSync()) {
         final raw = await file.readAsString();
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
         final activeId = (decoded['activeAccountId'] as String?) ?? 'default';

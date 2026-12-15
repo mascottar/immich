@@ -66,7 +66,7 @@ class MultiAccountProfileSection extends HookConsumerWidget {
           duration: const Duration(milliseconds: 180),
           crossFadeState: isExpanded.value ? CrossFadeState.showFirst : CrossFadeState.showSecond,
           secondChild: const SizedBox.shrink(),
-          firstChild: Container(
+          firstChild: DecoratedBox(
             decoration: BoxDecoration(
               border: Border(top: BorderSide(color: context.colorScheme.surfaceContainer, width: 1.5)),
             ),
