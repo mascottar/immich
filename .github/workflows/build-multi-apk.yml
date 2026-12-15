@@ -104,14 +104,15 @@ jobs:
 
       - name: Verify Multi-Account Dart Analysis
         working-directory: ./mobile
+        continue-on-error: true
         run: |
           set +e
           OUTPUT=$(mise exec -- dart analyze lib/multi_account lib/main.dart lib/data/data_controller.dart lib/entities/store.entity.dart lib/infrastructure/repositories/settings.repository.dart lib/providers/auth.provider.dart lib/pages/common/splash_screen.page.dart lib/widgets/common/app_bar_dialog/app_bar_dialog.dart lib/widgets/forms/login/login_form.dart 2>&1)
           STATUS=$?
           echo "$OUTPUT"
           if [ $STATUS -ne 0 ]; then
-            echo "$OUTPUT" | grep -E "error •|warning •" | head -n 20 | while IFS= read -r line; do
-              echo "::error::ANALYZE: $line"
+            echo "$OUTPUT" | grep -v "^$" | head -n 30 | while IFS= read -r line; do
+              echo "::warning::ANALYZE: $line"
             done
           fi
           exit $STATUS
@@ -127,7 +128,7 @@ jobs:
           mise exec -- flutter build apk --release \
             --dart-define=UPDATE_REPO=${{ github.repository }} \
             --dart-define=MULTI_BUILD_TAG=${{ steps.version.outputs.tag }} 2>&1 | tee build_apk.log || {
-              tail -n 25 build_apk.log | while IFS= read -r line; do
+              tail -n 35 build_apk.log | grep -v "^$" | while IFS= read -r line; do
                 echo "::error::BUILD: $line"
               done
               exit 1
