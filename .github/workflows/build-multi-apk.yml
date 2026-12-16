@@ -107,7 +107,7 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          OUTPUT=$(mise exec -- dart analyze lib/multi_account lib/main.dart lib/data/data_controller.dart lib/entities/store.entity.dart lib/infrastructure/repositories/settings.repository.dart lib/providers/auth.provider.dart lib/pages/common/splash_screen.page.dart lib/widgets/common/app_bar_dialog/app_bar_dialog.dart lib/widgets/forms/login/login_form.dart 2>&1)
+          OUTPUT=$(mise exec -- dart analyze lib/multi_account lib/presentation/widgets/folder_timeline lib/presentation/pages/dev/main_timeline.page.dart lib/main.dart lib/data/data_controller.dart lib/entities/store.entity.dart lib/infrastructure/repositories/settings.repository.dart lib/providers/auth.provider.dart lib/pages/common/splash_screen.page.dart lib/widgets/common/app_bar_dialog/app_bar_dialog.dart lib/widgets/forms/login/login_form.dart 2>&1)
           STATUS=$?
           echo "$OUTPUT"
           if [ $STATUS -ne 0 ]; then

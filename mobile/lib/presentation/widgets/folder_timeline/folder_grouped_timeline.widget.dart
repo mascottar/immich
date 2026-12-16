@@ -1,0 +1,1046 @@
+import 'dart:async';
+
+import 'package:auto_route/auto_route.dart';
+import 'package:flutter/material.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/services/timeline.service.dart';
+import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/extensions/datetime_extensions.dart';
+import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart';
+import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_timeline_prefs.provider.dart';
+import 'package:immich_mobile/presentation/widgets/images/thumbnail_tile.widget.dart';
+import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
+import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/utils/bytes_units.dart';
+import 'package:immich_mobile/widgets/common/immich_sliver_app_bar.dart';
+import 'package:intl/intl.dart';
+
+/// Segmented pill toggle placed in the Photos AppBar to switch between
+/// Timeline and Folder-grouped view.
+class PhotosViewModeToggle extends ConsumerWidget {
+  const PhotosViewModeToggle({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(folderTimelinePrefsProvider.select((p) => p.viewMode));
+    final cs = context.colorScheme;
+    final compact = MediaQuery.sizeOf(context).width < 400;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Container(
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withValues(alpha: 0.85),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _ModePillItem(
+              label: compact ? null : 'Timeline',
+              icon: Icons.photo_library_outlined,
+              selected: mode == PhotosViewMode.timeline,
+              onTap: () => ref.read(folderTimelinePrefsProvider.notifier).setViewMode(PhotosViewMode.timeline),
+            ),
+            _ModePillItem(
+              label: compact ? null : 'Folder',
+              icon: Icons.folder_outlined,
+              selected: mode == PhotosViewMode.folder,
+              onTap: () => ref.read(folderTimelinePrefsProvider.notifier).setViewMode(PhotosViewMode.folder),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ModePillItem extends StatelessWidget {
+  final String? label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ModePillItem({required this.label, required this.icon, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    return Material(
+      color: selected ? cs.primary : Colors.transparent,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: label != null ? 10 : 8, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: selected ? cs.onPrimary : cs.onSurfaceVariant),
+              if (label != null) ...[
+                const SizedBox(width: 4),
+                Text(
+                  label!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Main Folder-grouped Photos view: displays all folders continuously like a timeline,
+/// grouped and sorted by folder name, with Main Folder picker, collapse/expand,
+/// asset sort (default: filename A–Z), and 3 display modes (Grid / Grid+Name / List).
+class FolderGroupedTimelineView extends ConsumerStatefulWidget {
+  const FolderGroupedTimelineView({super.key});
+
+  @override
+  ConsumerState<FolderGroupedTimelineView> createState() => _FolderGroupedTimelineViewState();
+}
+
+class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelineView> {
+  String? _selectedMainFolder;
+  bool _isPickerOpen = false;
+  bool _allCollapsed = false;
+  final Set<String> _toggledPaths = <String>{};
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  bool _isExpanded(String originalPath) {
+    return _allCollapsed ? _toggledPaths.contains(originalPath) : !_toggledPaths.contains(originalPath);
+  }
+
+  void _toggleFolder(String originalPath) {
+    setState(() {
+      if (_toggledPaths.contains(originalPath)) {
+        _toggledPaths.remove(originalPath);
+      } else {
+        _toggledPaths.add(originalPath);
+      }
+    });
+  }
+
+  void _toggleCollapseAll() {
+    setState(() {
+      _allCollapsed = !_allCollapsed;
+      _toggledPaths.clear();
+    });
+  }
+
+  Future<void> _onRefresh() async {
+    ref.invalidate(folderTimelinePathsProvider);
+    ref.invalidate(folderTimelineAssetsProvider);
+    await ref.read(folderTimelinePathsProvider.future);
+  }
+
+  String _assetSortLabel(FolderAssetSortMode mode) {
+    switch (mode) {
+      case FolderAssetSortMode.fileNameAsc:
+        return 'ชื่อไฟล์ A–Z';
+      case FolderAssetSortMode.fileNameDesc:
+        return 'ชื่อไฟล์ Z–A';
+      case FolderAssetSortMode.dateDesc:
+        return 'วันที่ (ใหม่สุด)';
+      case FolderAssetSortMode.dateAsc:
+        return 'วันที่ (เก่าสุด)';
+    }
+  }
+
+  void _showSortBottomSheet(BuildContext context, FolderTimelinePrefs prefs) {
+    final notifier = ref.read(folderTimelinePrefsProvider.notifier);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ตัวเลือกการเรียงลำดับ',
+                  style: sheetCtx.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'เรียงโฟลเดอร์',
+                  style: sheetCtx.textTheme.labelMedium?.copyWith(color: sheetCtx.colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 4),
+                _SortSheetTile(
+                  title: 'ชื่อโฟลเดอร์ A–Z',
+                  selected: prefs.folderSortMode == FolderSortMode.nameAsc,
+                  onTap: () {
+                    notifier.setFolderSortMode(FolderSortMode.nameAsc);
+                    Navigator.of(sheetCtx).pop();
+                  },
+                ),
+                _SortSheetTile(
+                  title: 'ชื่อโฟลเดอร์ Z–A',
+                  selected: prefs.folderSortMode == FolderSortMode.nameDesc,
+                  onTap: () {
+                    notifier.setFolderSortMode(FolderSortMode.nameDesc);
+                    Navigator.of(sheetCtx).pop();
+                  },
+                ),
+                const Divider(height: 20),
+                Text(
+                  'เรียงรูปภายในโฟลเดอร์',
+                  style: sheetCtx.textTheme.labelMedium?.copyWith(color: sheetCtx.colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 4),
+                _SortSheetTile(
+                  title: 'ชื่อไฟล์ A–Z (ค่าหลัก)',
+                  selected: prefs.assetSortMode == FolderAssetSortMode.fileNameAsc,
+                  onTap: () {
+                    notifier.setAssetSortMode(FolderAssetSortMode.fileNameAsc);
+                    Navigator.of(sheetCtx).pop();
+                  },
+                ),
+                _SortSheetTile(
+                  title: 'ชื่อไฟล์ Z–A',
+                  selected: prefs.assetSortMode == FolderAssetSortMode.fileNameDesc,
+                  onTap: () {
+                    notifier.setAssetSortMode(FolderAssetSortMode.fileNameDesc);
+                    Navigator.of(sheetCtx).pop();
+                  },
+                ),
+                _SortSheetTile(
+                  title: 'วันที่ถ่าย (ใหม่สุด)',
+                  selected: prefs.assetSortMode == FolderAssetSortMode.dateDesc,
+                  onTap: () {
+                    notifier.setAssetSortMode(FolderAssetSortMode.dateDesc);
+                    Navigator.of(sheetCtx).pop();
+                  },
+                ),
+                _SortSheetTile(
+                  title: 'วันที่ถ่าย (เก่าสุด)',
+                  selected: prefs.assetSortMode == FolderAssetSortMode.dateAsc,
+                  onTap: () {
+                    notifier.setAssetSortMode(FolderAssetSortMode.dateAsc);
+                    Navigator.of(sheetCtx).pop();
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = ref.watch(folderTimelinePrefsProvider);
+    final pathsAsync = ref.watch(folderTimelinePathsProvider);
+    final cs = context.colorScheme;
+
+    return RefreshIndicator(
+      onRefresh: _onRefresh,
+      child: CustomScrollView(
+        slivers: [
+          const ImmichSliverAppBar(floating: true, pinned: true, snap: false, actions: [PhotosViewModeToggle()]),
+          pathsAsync.when(
+            loading: () => const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (err, _) => SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.folder_off_outlined, size: 48, color: cs.onSurfaceVariant),
+                      const SizedBox(height: 12),
+                      Text('ไม่สามารถโหลดรายการโฟลเดอร์ได้', style: context.textTheme.titleSmall),
+                      const SizedBox(height: 8),
+                      FilledButton.tonal(
+                        onPressed: () => ref.invalidate(folderTimelinePathsProvider),
+                        child: const Text('ลองใหม่'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            data: (rawPaths) {
+              final allGroups = buildFolderTimelineGroups(rawPaths, prefs.folderSortMode);
+              if (allGroups.isEmpty) {
+                return SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.folder_open_rounded, size: 52, color: cs.onSurfaceVariant),
+                          const SizedBox(height: 12),
+                          Text('ยังไม่พบโฟลเดอร์ในบัญชีนี้', style: context.textTheme.titleMedium),
+                          const SizedBox(height: 6),
+                          Text(
+                            'ตรวจสอบว่าเปิดใช้งานฟีเจอร์ Folders ใน Account Settings > Features บนเซิร์ฟเวอร์ Immich แล้ว',
+                            textAlign: TextAlign.center,
+                            style: context.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              final mainFolders = extractMainFolderNames(allGroups, prefs.folderSortMode);
+              final activeMainFolder =
+                  _selectedMainFolder != null && mainFolders.contains(_selectedMainFolder) ? _selectedMainFolder : null;
+              final visibleGroups = activeMainFolder == null
+                  ? allGroups
+                  : allGroups.where((g) => g.mainFolderName == activeMainFolder).toList();
+
+              return SliverMainAxisGroup(
+                slivers: [
+                  // Single Clean Control Bar
+                  SliverToBoxAdapter(
+                    child: _ControlBar(
+                      mainFolderCount: mainFolders.length,
+                      selectedMainFolder: activeMainFolder,
+                      isPickerOpen: _isPickerOpen,
+                      allCollapsed: _allCollapsed,
+                      sortLabel: _assetSortLabel(prefs.assetSortMode),
+                      displayMode: prefs.displayMode,
+                      onTogglePicker: () => setState(() => _isPickerOpen = !_isPickerOpen),
+                      onClearMainFolder: () => setState(() {
+                        _selectedMainFolder = null;
+                        _isPickerOpen = false;
+                      }),
+                      onToggleCollapseAll: _toggleCollapseAll,
+                      onTapSort: () => _showSortBottomSheet(context, prefs),
+                      onChangeDisplayMode: (m) => ref.read(folderTimelinePrefsProvider.notifier).setDisplayMode(m),
+                    ),
+                  ),
+
+                  // Expandable Main Folder Picker Drawer (only when tapped)
+                  if (_isPickerOpen)
+                    SliverToBoxAdapter(
+                      child: _MainFolderPickerDrawer(
+                        mainFolders: mainFolders,
+                        selectedMainFolder: activeMainFolder,
+                        searchController: _searchController,
+                        searchQuery: _searchQuery,
+                        onSearchChanged: (q) => setState(() => _searchQuery = q),
+                        onSelectMainFolder: (name) {
+                          setState(() {
+                            _selectedMainFolder = name;
+                            _isPickerOpen = false;
+                            _searchController.clear();
+                            _searchQuery = '';
+                          });
+                        },
+                      ),
+                    ),
+
+                  // Folder Accordion Sections
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+                    sliver: SliverList.separated(
+                      itemCount: visibleGroups.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        final group = visibleGroups[index];
+                        final expanded = _isExpanded(group.originalPath);
+                        return _FolderAccordionCard(
+                          key: ValueKey(group.originalPath),
+                          group: group,
+                          expanded: expanded,
+                          assetSortMode: prefs.assetSortMode,
+                          displayMode: prefs.displayMode,
+                          onToggleExpanded: () => _toggleFolder(group.originalPath),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ControlBar extends StatelessWidget {
+  final int mainFolderCount;
+  final String? selectedMainFolder;
+  final bool isPickerOpen;
+  final bool allCollapsed;
+  final String sortLabel;
+  final FolderAssetDisplayMode displayMode;
+  final VoidCallback onTogglePicker;
+  final VoidCallback onClearMainFolder;
+  final VoidCallback onToggleCollapseAll;
+  final VoidCallback onTapSort;
+  final ValueChanged<FolderAssetDisplayMode> onChangeDisplayMode;
+
+  const _ControlBar({
+    required this.mainFolderCount,
+    required this.selectedMainFolder,
+    required this.isPickerOpen,
+    required this.allCollapsed,
+    required this.sortLabel,
+    required this.displayMode,
+    required this.onTogglePicker,
+    required this.onClearMainFolder,
+    required this.onToggleCollapseAll,
+    required this.onTapSort,
+    required this.onChangeDisplayMode,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final pickerText = selectedMainFolder ?? 'ทุกโฟลเดอร์ ($mainFolderCount)';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        border: Border(bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.4))),
+      ),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: [
+          // Left group: Main Folder dropdown + clear + Collapse/Expand All
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Material(
+                color: cs.primaryContainer,
+                borderRadius: BorderRadius.circular(999),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: onTogglePicker,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.folder_rounded, size: 16, color: cs.onPrimaryContainer),
+                        const SizedBox(width: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 180),
+                          child: Text(
+                            pickerText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: cs.onPrimaryContainer,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          isPickerOpen ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                          size: 18,
+                          color: cs.onPrimaryContainer,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (selectedMainFolder != null) ...[
+                const SizedBox(width: 4),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'แสดงทุกโฟลเดอร์',
+                  onPressed: onClearMainFolder,
+                  icon: Icon(Icons.close_rounded, size: 18, color: cs.onSurfaceVariant),
+                ),
+              ],
+              const SizedBox(width: 6),
+              _SmallActionPill(
+                icon: allCollapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded,
+                label: allCollapsed ? 'กางทั้งหมด' : 'ย่อทั้งหมด',
+                onTap: onToggleCollapseAll,
+              ),
+            ],
+          ),
+
+          // Right group: Sort button + 3-way View Mode switcher
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _SmallActionPill(
+                icon: Icons.swap_vert_rounded,
+                label: sortLabel,
+                trailing: Icons.arrow_drop_down_rounded,
+                highlighted: true,
+                onTap: onTapSort,
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _ViewModeIconBtn(
+                      icon: Icons.grid_view_rounded,
+                      tooltip: 'ตารางรูป',
+                      selected: displayMode == FolderAssetDisplayMode.grid,
+                      onTap: () => onChangeDisplayMode(FolderAssetDisplayMode.grid),
+                    ),
+                    _ViewModeIconBtn(
+                      icon: Icons.view_module_rounded,
+                      tooltip: 'ตาราง + ชื่อไฟล์',
+                      selected: displayMode == FolderAssetDisplayMode.gridWithName,
+                      onTap: () => onChangeDisplayMode(FolderAssetDisplayMode.gridWithName),
+                    ),
+                    _ViewModeIconBtn(
+                      icon: Icons.view_list_rounded,
+                      tooltip: 'รายการ',
+                      selected: displayMode == FolderAssetDisplayMode.list,
+                      onTap: () => onChangeDisplayMode(FolderAssetDisplayMode.list),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SmallActionPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final IconData? trailing;
+  final bool highlighted;
+  final VoidCallback onTap;
+
+  const _SmallActionPill({
+    required this.icon,
+    required this.label,
+    this.trailing,
+    this.highlighted = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    return Material(
+      color: highlighted ? cs.secondaryContainer : cs.surfaceContainerHighest.withValues(alpha: 0.7),
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: highlighted ? cs.onSecondaryContainer : cs.onSurfaceVariant),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: highlighted ? cs.onSecondaryContainer : cs.onSurface,
+                ),
+              ),
+              if (trailing != null) ...[
+                const SizedBox(width: 2),
+                Icon(trailing, size: 16, color: highlighted ? cs.onSecondaryContainer : cs.onSurfaceVariant),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ViewModeIconBtn extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ViewModeIconBtn({
+    required this.icon,
+    required this.tooltip,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: selected ? cs.primary : Colors.transparent,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            child: Icon(icon, size: 16, color: selected ? cs.onPrimary : cs.onSurfaceVariant),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MainFolderPickerDrawer extends StatelessWidget {
+  final List<String> mainFolders;
+  final String? selectedMainFolder;
+  final TextEditingController searchController;
+  final String searchQuery;
+  final ValueChanged<String> onSearchChanged;
+  final ValueChanged<String?> onSelectMainFolder;
+
+  const _MainFolderPickerDrawer({
+    required this.mainFolders,
+    required this.selectedMainFolder,
+    required this.searchController,
+    required this.searchQuery,
+    required this.onSearchChanged,
+    required this.onSelectMainFolder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final q = searchQuery.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? mainFolders
+        : mainFolders.where((name) => name.toLowerCase().contains(q)).toList();
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        border: Border(bottom: BorderSide(color: cs.primary.withValues(alpha: 0.45), width: 1.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (mainFolders.length > 8) ...[
+            SizedBox(
+              height: 40,
+              child: TextField(
+                controller: searchController,
+                onChanged: onSearchChanged,
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  hintText: 'ค้นหาชื่อ Main Folder (${mainFolders.length} โฟลเดอร์)...',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  suffixIcon: searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 16),
+                          onPressed: () {
+                            searchController.clear();
+                            onSearchChanged('');
+                          },
+                        )
+                      : null,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(999)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: SingleChildScrollView(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: Text('ทุกโฟลเดอร์ (${mainFolders.length})'),
+                    selected: selectedMainFolder == null,
+                    onSelected: (_) => onSelectMainFolder(null),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  ...filtered.map(
+                    (name) => ChoiceChip(
+                      label: Text(name),
+                      selected: selectedMainFolder == name,
+                      onSelected: (_) => onSelectMainFolder(name),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                  if (filtered.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'ไม่พบ Main Folder ที่ตรงกับ "$searchQuery"',
+                        style: context.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FolderAccordionCard extends ConsumerWidget {
+  final FolderTimelineGroup group;
+  final bool expanded;
+  final FolderAssetSortMode assetSortMode;
+  final FolderAssetDisplayMode displayMode;
+  final VoidCallback onToggleExpanded;
+
+  const _FolderAccordionCard({
+    super.key,
+    required this.group,
+    required this.expanded,
+    required this.assetSortMode,
+    required this.displayMode,
+    required this.onToggleExpanded,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cs = context.colorScheme;
+    final assetsAsync = expanded ? ref.watch(folderTimelineAssetsProvider(group.originalPath)) : null;
+    final loadedCount = assetsAsync?.valueOrNull?.length;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.45)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: onToggleExpanded,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(
+                    expanded ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_right_rounded,
+                    size: 20,
+                    color: cs.primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: cs.primaryContainer.withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(Icons.folder_rounded, size: 17, color: cs.onPrimaryContainer),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          group.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        if (group.fullPath != '/${group.displayName}')
+                          Text(
+                            group.fullPath,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                              fontSize: 11,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (loadedCount != null) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$loadedCount รายการ',
+                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (expanded && assetsAsync != null)
+            assetsAsync.when(
+              loading: () => const Padding(
+                padding: EdgeInsets.symmetric(vertical: 20),
+                child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.2))),
+              ),
+              error: (_, _) => Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: Row(
+                  children: [
+                    Text(
+                      'โหลดรูปในโฟลเดอร์นี้ไม่สำเร็จ',
+                      style: context.textTheme.bodySmall?.copyWith(color: cs.error),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () => ref.invalidate(folderTimelineAssetsProvider(group.originalPath)),
+                      child: const Text('ลองใหม่'),
+                    ),
+                  ],
+                ),
+              ),
+              data: (rawAssets) {
+                if (rawAssets.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Text(
+                      'ไม่มีรูปภาพในโฟลเดอร์นี้โดยตรง',
+                      style: context.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  );
+                }
+
+                final sorted = sortFolderAssets(rawAssets, assetSortMode);
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                  child: _FolderAssetsGridOrList(assets: sorted, displayMode: displayMode),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FolderAssetsGridOrList extends ConsumerWidget {
+  final List<RemoteAssetExif> assets;
+  final FolderAssetDisplayMode displayMode;
+
+  const _FolderAssetsGridOrList({required this.assets, required this.displayMode});
+
+  void _openAsset(BuildContext context, WidgetRef ref, int index) {
+    final asset = assets[index];
+    AssetViewer.setAsset(ref, asset);
+    unawaited(
+      context.pushRoute(
+        AssetViewerRoute(
+          initialIndex: index,
+          timelineService: ref.read(timelineFactoryProvider).fromAssets(assets, TimelineOrigin.folder),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cs = context.colorScheme;
+    final width = MediaQuery.sizeOf(context).width;
+
+    if (displayMode == FolderAssetDisplayMode.list) {
+      return Column(
+        children: List.generate(assets.length, (index) {
+          final asset = assets[index];
+          final sizeStr = asset.exifInfo.fileSize != null ? '${formatBytes(asset.exifInfo.fileSize ?? 0)} • ' : '';
+          final dateStr = DateFormat.yMMMd(resolvedDateTimeLocale()).format(asset.createdAt.toLocal());
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Material(
+              color: cs.surfaceContainer,
+              borderRadius: BorderRadius.circular(10),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _openAsset(context, ref, index),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: SizedBox(width: 56, height: 56, child: ThumbnailTile(asset, lockSelection: true)),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              asset.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$sizeStr$dateStr',
+                              style: context.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, fontSize: 11.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
+      );
+    }
+
+    if (displayMode == FolderAssetDisplayMode.gridWithName) {
+      final crossAxisCount = width >= 900
+          ? 6
+          : width >= 650
+          ? 4
+          : 3;
+      return GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: assets.length,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: crossAxisCount,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          childAspectRatio: 0.86,
+        ),
+        itemBuilder: (context, index) {
+          final asset = assets[index];
+          return Material(
+            color: cs.surfaceContainer,
+            borderRadius: BorderRadius.circular(10),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => _openAsset(context, ref, index),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: ThumbnailTile(asset, lockSelection: true)),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
+                    child: Text(
+                      asset.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    // Pure Grid
+    final crossAxisCount = width >= 900
+        ? 7
+        : width >= 650
+        ? 5
+        : 4;
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: assets.length,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossAxisCount,
+        crossAxisSpacing: 4,
+        mainAxisSpacing: 4,
+      ),
+      itemBuilder: (context, index) {
+        final asset = assets[index];
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: GestureDetector(
+            onTap: () => _openAsset(context, ref, index),
+            child: ThumbnailTile(asset, lockSelection: true),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SortSheetTile extends StatelessWidget {
+  final String title;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SortSheetTile({required this.title, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    return ListTile(
+      dense: true,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      tileColor: selected ? cs.primaryContainer.withValues(alpha: 0.5) : null,
+      title: Text(
+        title,
+        style: TextStyle(fontWeight: selected ? FontWeight.w600 : FontWeight.w400),
+      ),
+      trailing: selected ? Icon(Icons.check_rounded, color: cs.primary, size: 20) : null,
+      onTap: onTap,
+    );
+  }
+}
