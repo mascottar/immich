@@ -55,7 +55,9 @@ class FolderTimelinePrefs {
     T parseEnum<T extends Enum>(List<T> values, Object? raw, T fallback) {
       if (raw is String) {
         for (final v in values) {
-          if (v.name == raw) return v;
+          if (v.name == raw) {
+            return v;
+          }
         }
       }
       return fallback;
@@ -86,7 +88,9 @@ class FolderTimelinePrefsNotifier extends StateNotifier<FolderTimelinePrefs> {
   Future<void> _load() async {
     try {
       final file = await _prefsFile();
-      if (!file.existsSync()) return;
+      if (!file.existsSync()) {
+        return;
+      }
       final raw = await file.readAsString();
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
@@ -107,25 +111,33 @@ class FolderTimelinePrefsNotifier extends StateNotifier<FolderTimelinePrefs> {
   }
 
   void setViewMode(PhotosViewMode mode) {
-    if (state.viewMode == mode) return;
+    if (state.viewMode == mode) {
+      return;
+    }
     state = state.copyWith(viewMode: mode);
     unawaited(_save(state));
   }
 
   void setFolderSortMode(FolderSortMode mode) {
-    if (state.folderSortMode == mode) return;
+    if (state.folderSortMode == mode) {
+      return;
+    }
     state = state.copyWith(folderSortMode: mode);
     unawaited(_save(state));
   }
 
   void setAssetSortMode(FolderAssetSortMode mode) {
-    if (state.assetSortMode == mode) return;
+    if (state.assetSortMode == mode) {
+      return;
+    }
     state = state.copyWith(assetSortMode: mode);
     unawaited(_save(state));
   }
 
   void setDisplayMode(FolderAssetDisplayMode mode) {
-    if (state.displayMode == mode) return;
+    if (state.displayMode == mode) {
+      return;
+    }
     state = state.copyWith(displayMode: mode);
     unawaited(_save(state));
   }
@@ -145,16 +157,22 @@ int compareNatural(String a, String b) {
   for (int i = 0; i < minLen; i++) {
     final pa = aParts[i];
     final pb = bParts[i];
-    if (pa == pb) continue;
+    if (pa == pb) {
+      continue;
+    }
 
     final na = int.tryParse(pa);
     final nb = int.tryParse(pb);
     if (na != null && nb != null) {
       final cmp = na.compareTo(nb);
-      if (cmp != 0) return cmp;
+      if (cmp != 0) {
+        return cmp;
+      }
     } else {
       final cmp = pa.compareTo(pb);
-      if (cmp != 0) return cmp;
+      if (cmp != 0) {
+        return cmp;
+      }
     }
   }
   return aParts.length.compareTo(bParts.length);
@@ -187,13 +205,17 @@ List<FolderTimelineGroup> buildFolderTimelineGroups(List<String> rawPaths, Folde
 
   for (final raw in rawPaths) {
     final trimmed = raw.trim();
-    if (trimmed.isEmpty) continue;
+    if (trimmed.isEmpty) {
+      continue;
+    }
     if (uniquePaths.add(trimmed)) {
       cleaned.add(trimmed);
     }
   }
 
-  if (cleaned.isEmpty) return const [];
+  if (cleaned.isEmpty) {
+    return const [];
+  }
 
   final segmented = <(String original, List<String> segments)>[];
   for (final path in cleaned) {
@@ -213,7 +235,9 @@ List<FolderTimelineGroup> buildFolderTimelineGroups(List<String> rawPaths, Folde
     while (prefixLen < minSegments - 1) {
       final candidate = segmented.first.$2[prefixLen];
       final allMatch = segmented.every((e) => e.$2[prefixLen] == candidate);
-      if (!allMatch) break;
+      if (!allMatch) {
+        break;
+      }
       prefixLen++;
     }
   }

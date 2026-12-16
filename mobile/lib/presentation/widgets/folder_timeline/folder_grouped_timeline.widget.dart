@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
@@ -116,11 +117,13 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
   bool _allCollapsed = false;
   final Set<String> _toggledPaths = <String>{};
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   String _searchQuery = '';
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -255,10 +258,26 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
     final pathsAsync = ref.watch(folderTimelinePathsProvider);
     final cs = context.colorScheme;
 
-    return RefreshIndicator(
-      onRefresh: _onRefresh,
-      child: CustomScrollView(
-        slivers: [
+    final List<FolderTimelineGroup> scrubberGroups = pathsAsync.maybeWhen(
+      data: (rawPaths) {
+        final allGroups = buildFolderTimelineGroups(rawPaths, prefs.folderSortMode);
+        final mainFolders = extractMainFolderNames(allGroups, prefs.folderSortMode);
+        final activeMainFolder =
+            _selectedMainFolder != null && mainFolders.contains(_selectedMainFolder) ? _selectedMainFolder : null;
+        return activeMainFolder == null
+            ? allGroups
+            : allGroups.where((g) => g.mainFolderName == activeMainFolder).toList();
+      },
+      orElse: () => const [],
+    );
+
+    return Stack(
+      children: [
+        RefreshIndicator(
+          onRefresh: _onRefresh,
+          child: CustomScrollView(
+            controller: _scrollController,
+            slivers: [
           const ImmichSliverAppBar(floating: true, pinned: true, snap: false, actions: [PhotosViewModeToggle()]),
           pathsAsync.when(
             loading: () => const SliverFillRemaining(
@@ -388,6 +407,15 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
           ),
         ],
       ),
+        ),
+        if (scrubberGroups.isNotEmpty)
+          Positioned.fill(
+            child: _FolderScrollbarOverlay(
+              controller: _scrollController,
+              groups: scrubberGroups,
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1041,6 +1069,282 @@ class _SortSheetTile extends StatelessWidget {
       ),
       trailing: selected ? Icon(Icons.check_rounded, color: cs.primary, size: 20) : null,
       onTap: onTap,
+    );
+  }
+}
+
+/// Timeline-style right-side draggable scrollbar / scrubber for Folder mode.
+/// Appears while scrolling, fades out after inactivity, and shows a floating
+/// folder name pill with index while dragging.
+class _FolderScrollbarOverlay extends StatefulWidget {
+  final ScrollController controller;
+  final List<FolderTimelineGroup> groups;
+
+  const _FolderScrollbarOverlay({required this.controller, required this.groups});
+
+  @override
+  State<_FolderScrollbarOverlay> createState() => _FolderScrollbarOverlayState();
+}
+
+class _FolderScrollbarOverlayState extends State<_FolderScrollbarOverlay> {
+  static const double _thumbHeight = 46.0;
+  static const double _thumbWidth = 36.0;
+  static const Duration _fadeDelay = Duration(milliseconds: 1600);
+
+  double _fraction = 0.0;
+  bool _canScroll = false;
+  bool _isVisible = false;
+  bool _isDragging = false;
+  int _lastHapticIndex = -1;
+  Timer? _hideTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onScrollChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncMetrics(showThumb: false));
+  }
+
+  @override
+  void didUpdateWidget(covariant _FolderScrollbarOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onScrollChanged);
+      widget.controller.addListener(_onScrollChanged);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncMetrics(showThumb: false));
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onScrollChanged);
+    _hideTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onScrollChanged() {
+    _syncMetrics(showThumb: true);
+  }
+
+  void _syncMetrics({required bool showThumb}) {
+    if (!mounted || !widget.controller.hasClients) {
+      return;
+    }
+    final position = widget.controller.position;
+    final maxExtent = position.maxScrollExtent;
+    final canScroll = maxExtent > 24.0;
+    final fraction = canScroll ? (position.pixels / maxExtent).clamp(0.0, 1.0) : 0.0;
+
+    if (showThumb && canScroll) {
+      _scheduleHide();
+    }
+
+    if (canScroll != _canScroll || (fraction - _fraction).abs() > 0.001 || (showThumb && canScroll && !_isVisible)) {
+      setState(() {
+        _canScroll = canScroll;
+        _fraction = fraction;
+        if (showThumb && canScroll) {
+          _isVisible = true;
+        }
+      });
+    }
+  }
+
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    if (_isDragging) {
+      return;
+    }
+    _hideTimer = Timer(_fadeDelay, () {
+      if (mounted && !_isDragging) {
+        setState(() => _isVisible = false);
+      }
+    });
+  }
+
+  void _handleDragStart(DragStartDetails details) {
+    _hideTimer?.cancel();
+    setState(() {
+      _isDragging = true;
+      _isVisible = true;
+    });
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details, double trackHeight) {
+    if (!widget.controller.hasClients || trackHeight <= 0) {
+      return;
+    }
+    final maxExtent = widget.controller.position.maxScrollExtent;
+    if (maxExtent <= 0) {
+      return;
+    }
+
+    final nextFraction = (_fraction + details.delta.dy / trackHeight).clamp(0.0, 1.0);
+    widget.controller.jumpTo(nextFraction * maxExtent);
+
+    final activeIdx = _activeFolderIndex(nextFraction);
+    if (activeIdx != _lastHapticIndex) {
+      _lastHapticIndex = activeIdx;
+      unawaited(HapticFeedback.selectionClick());
+    }
+
+    setState(() => _fraction = nextFraction);
+  }
+
+  void _handleDragEnd() {
+    setState(() => _isDragging = false);
+    _scheduleHide();
+  }
+
+  int _activeFolderIndex(double fraction) {
+    if (widget.groups.isEmpty) {
+      return 0;
+    }
+    return (fraction * (widget.groups.length - 1)).round().clamp(0, widget.groups.length - 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_canScroll || widget.groups.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final cs = context.colorScheme;
+    final topPadding = MediaQuery.paddingOf(context).top + 116.0;
+    const bottomPadding = 24.0;
+    final activeIdx = _activeFolderIndex(_fraction);
+    final activeGroup = widget.groups[activeIdx];
+    final thumbBg = context.isDarkTheme ? cs.primaryContainer : cs.primary;
+    final thumbFg = context.isDarkTheme ? cs.onPrimaryContainer : cs.onPrimary;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final usableHeight = (constraints.maxHeight - topPadding - bottomPadding - _thumbHeight).clamp(
+          1.0,
+          double.infinity,
+        );
+        final thumbTop = topPadding + usableHeight * _fraction;
+
+        return Stack(
+          children: [
+            // Subtle right-edge track
+            Positioned(
+              top: topPadding,
+              bottom: bottomPadding,
+              right: 6,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _isVisible ? 0.5 : 0.0,
+                  duration: const Duration(milliseconds: 220),
+                  child: Container(
+                    width: 4,
+                    decoration: BoxDecoration(
+                      color: cs.primary.withValues(alpha: 0.25),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Draggable Thumb + Floating Folder Name Pill
+            Positioned(
+              top: thumbTop,
+              right: 0,
+              child: AnimatedOpacity(
+                opacity: _isVisible ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 220),
+                child: IgnorePointer(
+                  ignoring: !_isVisible,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (_isDragging)
+                        IgnorePointer(
+                          child: Container(
+                            margin: const EdgeInsets.only(right: 10),
+                            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.65),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: thumbBg,
+                              borderRadius: BorderRadius.circular(999),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.28),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.folder_rounded, size: 15, color: thumbFg),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    activeGroup.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: thumbFg,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.22),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    '${activeIdx + 1} / ${widget.groups.length}',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: thumbFg,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onVerticalDragStart: _handleDragStart,
+                        onVerticalDragUpdate: (d) => _handleDragUpdate(d, usableHeight),
+                        onVerticalDragEnd: (_) => _handleDragEnd(),
+                        onVerticalDragCancel: _handleDragEnd,
+                        child: Container(
+                          width: _thumbWidth,
+                          height: _thumbHeight,
+                          decoration: BoxDecoration(
+                            color: thumbBg,
+                            borderRadius: const BorderRadius.horizontal(left: Radius.circular(23)),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.25),
+                                blurRadius: 6,
+                                offset: const Offset(-1, 2),
+                              ),
+                            ],
+                          ),
+                          child: Icon(Icons.unfold_more_rounded, size: 20, color: thumbFg),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
