@@ -44,7 +44,7 @@ jobs:
           if [ -n "${{ inputs.release_tag }}" ]; then
             TAG="${{ inputs.release_tag }}"
           else
-            LAST_NUM=$(git ls-remote --tags origin "refs/tags/v${BASE_VER}-multi.*"               | awk -F'multi.' '{print $2}'               | sed 's/\^{}//'               | grep -E '^[0-9]+$'               | sort -n               | tail -n 1)
+            LAST_NUM=$(git ls-remote --tags origin "refs/tags/v${BASE_VER}-multi.*"               | awk -F'multi.' '{print $2}'               | sed 's/\^{}//'               | grep -E '^[0-9]+$'               | sort -n               | tail -n 1 || true)
             NEXT_NUM=$(( ${LAST_NUM:-0} + 1 ))
             TAG="v${BASE_VER}-multi.${NEXT_NUM}"
           fi
