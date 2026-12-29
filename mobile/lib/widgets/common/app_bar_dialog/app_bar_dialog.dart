@@ -36,6 +36,7 @@ class ImmichAppBarDialog extends HookConsumerWidget {
     final user = ref.watch(currentUserProvider);
     final isLoggingOut = useState(false);
     final isReadonlyModeEnabled = ref.watch(readonlyModeProvider);
+    final latestRelease = ref.watch(latestAppReleaseProvider).valueOrNull;
 
     useEffect(() {
       unawaited(ref.read(backupServerProvider.notifier).updateDiskInfo());
@@ -109,14 +110,11 @@ class ImmichAppBarDialog extends HookConsumerWidget {
     }
 
     ListTile buildAppUpdateButton() {
-      final latestRelease = ref.watch(latestMultiReleaseProvider).valueOrNull;
-      final hasUpdate = latestRelease != null &&
-          InAppUpdaterService.isNewerThanCurrent(latestRelease.tagName);
-
+      final hasUpdate = latestRelease?.isNewer == true;
       return buildActionButton(
-        Icons.system_update_rounded,
-        'อัปเดตแอป (Immich Multi)',
-        () => unawaited(showInAppUpdaterDialog(context, initialRelease: latestRelease)),
+        Icons.system_update_outlined,
+        'อัปเดตแอป',
+        () => unawaited(showAppUpdateDialog(context, initialRelease: latestRelease)),
         trailing: hasUpdate
             ? Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -125,7 +123,7 @@ class ImmichAppBarDialog extends HookConsumerWidget {
                   borderRadius: const BorderRadius.all(Radius.circular(10)),
                 ),
                 child: Text(
-                  '${latestRelease.tagName} ใหม่',
+                  '${latestRelease!.tagName} ใหม่',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.green.shade400),
                 ),
               )
