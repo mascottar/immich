@@ -7,7 +7,6 @@ import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_timeli
 import 'package:immich_mobile/presentation/widgets/memory/memory_lane.widget.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/feature_message.provider.dart';
-import 'package:immich_mobile/providers/infrastructure/memory.provider.dart';
 import 'package:immich_mobile/widgets/common/immich_sliver_app_bar.dart';
 
 @RoutePage()
@@ -47,16 +46,14 @@ class _MainTimelinePageState extends ConsumerState<MainTimelinePage> {
       return const FolderGroupedTimelineView();
     }
 
-    final hasMemories = ref.watch(memoryLaneProvider.select((state) => state.value?.isNotEmpty ?? false));
-    return Timeline(
-      appBar: const ImmichSliverAppBar(
+    return const Timeline(
+      appBar: ImmichSliverAppBar(
         floating: true,
         pinned: false,
         snap: false,
         actions: [PhotosViewModeToggle()],
       ),
-      topSliverWidget: const SliverToBoxAdapter(child: MemoryLane()),
-      topSliverWidgetHeight: hasMemories ? 200 : 0,
+      topSliverWidget: SliverToBoxAdapter(child: MemoryLane()),
       showStorageIndicator: true,
     );
   }

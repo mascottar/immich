@@ -10,6 +10,7 @@ import 'package:immich_mobile/entities/store.entity.dart' as dbStore;
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/multi_account/account_profile.dart';
 import 'package:immich_mobile/multi_account/account_registry.dart';
+import 'package:immich_mobile/platform/background_worker_api.g.dart';
 import 'package:immich_mobile/platform/native_sync_api.g.dart';
 import 'package:immich_mobile/platform/permission_api.g.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
@@ -221,7 +222,7 @@ class _MultiAccountAppHostState extends State<MultiAccountAppHost> {
 
     // 6. Re-initialize domain stack for the newly active account's SQLite DB
     final (newController, newApiService) = await Bootstrap.initDomain();
-    await migrateDatabaseIfNeeded(newController.db, NativeSyncApi(), PermissionApi());
+    await migrateDatabaseIfNeeded(newController.db, NativeSyncApi(), PermissionApi(), BackgroundWorkerFgHostApi());
 
     // 7. Remount a fresh ProviderScope with a new ValueKey so every provider resets
     if (mounted) {

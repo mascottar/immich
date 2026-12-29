@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter_udid/flutter_udid.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/data/store/passkey.dart';
@@ -57,7 +56,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
     this._ref,
   ) : super(
         const AuthState(
-          deviceId: "",
           userId: "",
           userEmail: "",
           name: '',
@@ -112,7 +110,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> _cleanUp() async {
     state = const AuthState(
-      deviceId: "",
       userId: "",
       userEmail: "",
       name: '',
@@ -144,9 +141,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final customHeaders = headerMap.isEmpty ? null : jsonEncode(headerMap);
     await _widgetService.writeCredentials(serverEndpoint, accessToken, customHeaders);
 
-    // Get the deviceid from the store if it exists, otherwise generate a new one
-    final String deviceId = Store.tryGet(StoreKey.deviceId) ?? await FlutterUdid.consistentUdid;
-
     UserDto? user = _userService.tryGetMyUser();
 
     try {
@@ -154,10 +148,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (serverUser == null) {
         _log.severe("Unable to get user information from the server.");
       } else {
-        // If the user information is successfully retrieved, update the store
-        // Due to the flow of the code, this will always happen on first login
         user = serverUser;
-        await Store.put(StoreKey.deviceId, deviceId);
       }
     } on ApiException catch (error, stackTrace) {
       if (error.code == 401) {
@@ -177,7 +168,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
 
     state = state.copyWith(
-      deviceId: deviceId,
       userId: user.id,
       userEmail: user.email,
       isAuthenticated: true,

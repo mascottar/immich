@@ -36,7 +36,6 @@ class ImmichAppBarDialog extends HookConsumerWidget {
     final user = ref.watch(currentUserProvider);
     final isLoggingOut = useState(false);
     final isReadonlyModeEnabled = ref.watch(readonlyModeProvider);
-    final latestRelease = ref.watch(latestAppReleaseProvider).valueOrNull;
 
     useEffect(() {
       unawaited(ref.read(backupServerProvider.notifier).updateDiskInfo());
@@ -110,11 +109,14 @@ class ImmichAppBarDialog extends HookConsumerWidget {
     }
 
     ListTile buildAppUpdateButton() {
-      final hasUpdate = latestRelease?.isNewer == true;
+      final latestRelease = ref.watch(latestMultiReleaseProvider).valueOrNull;
+      final hasUpdate = latestRelease != null &&
+          InAppUpdaterService.isNewerThanCurrent(latestRelease.tagName);
+
       return buildActionButton(
-        Icons.system_update_outlined,
-        'อัปเดตแอป',
-        () => unawaited(showAppUpdateDialog(context, initialRelease: latestRelease)),
+        Icons.system_update_rounded,
+        'อัปเดตแอป (Immich Multi)',
+        () => unawaited(showInAppUpdaterDialog(context, initialRelease: latestRelease)),
         trailing: hasUpdate
             ? Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -123,7 +125,7 @@ class ImmichAppBarDialog extends HookConsumerWidget {
                   borderRadius: const BorderRadius.all(Radius.circular(10)),
                 ),
                 child: Text(
-                  '${latestRelease!.tagName} ใหม่',
+                  '${latestRelease.tagName} ใหม่',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.green.shade400),
                 ),
               )
@@ -170,6 +172,7 @@ class ImmichAppBarDialog extends HookConsumerWidget {
     }
 
     Widget buildStorageInformation() {
+      final hasUnlimitedQuota = user != null && !user.hasQuota && !user.isAdmin;
       var percentage = backupState.diskUsagePercentage / 100;
       var usedDiskSpace = backupState.diskUse;
       var totalDiskSpace = backupState.diskSize;
@@ -180,6 +183,10 @@ class ImmichAppBarDialog extends HookConsumerWidget {
         percentage = user.quotaUsageInBytes / user.quotaSizeInBytes;
       }
 
+      if (hasUnlimitedQuota) {
+        usedDiskSpace = formatBytes(user.quotaUsageInBytes);
+      }
+
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         child: Column(
@@ -187,15 +194,32 @@ class ImmichAppBarDialog extends HookConsumerWidget {
           spacing: 12,
           children: [
             Text(context.t.backup_controller_page_server_storage, style: context.textTheme.labelLarge),
-            LinearProgressIndicator(
-              minHeight: 10.0,
-              value: percentage,
-              borderRadius: const BorderRadius.all(Radius.circular(10.0)),
-            ),
-            Text(
-              context.t.backup_controller_page_storage_format(used: usedDiskSpace, total: totalDiskSpace),
-              style: context.textTheme.bodySmall,
-            ),
+            if (hasUnlimitedQuota)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      context.t.storage_usage_unlimited(used: usedDiskSpace),
+                      style: context.textTheme.bodySmall,
+                    ),
+                  ),
+                  Semantics(
+                    label: context.t.unlimited,
+                    child: Text('∞', style: context.textTheme.titleLarge),
+                  ),
+                ],
+              )
+            else ...[
+              LinearProgressIndicator(
+                minHeight: 10.0,
+                value: percentage,
+                borderRadius: const BorderRadius.all(Radius.circular(10.0)),
+              ),
+              Text(
+                context.t.backup_controller_page_storage_format(used: usedDiskSpace, total: totalDiskSpace),
+                style: context.textTheme.bodySmall,
+              ),
+            ],
           ],
         ),
       );

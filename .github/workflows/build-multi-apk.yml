@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v3.4.2-multi.1). Leave empty for auto tag.'
+        description: 'Release tag (e.g. v4.0.1-multi.1). Leave empty for auto tag.'
         required: false
         default: ''
       publish_release:
@@ -44,7 +44,9 @@ jobs:
           if [ -n "${{ inputs.release_tag }}" ]; then
             TAG="${{ inputs.release_tag }}"
           else
-            TAG="v${BASE_VER}-multi.${{ github.run_number }}"
+            LAST_NUM=$(git ls-remote --tags origin "refs/tags/v${BASE_VER}-multi.*"               | awk -F'multi.' '{print $2}'               | sed 's/\^{}//'               | grep -E '^[0-9]+$'               | sort -n               | tail -n 1)
+            NEXT_NUM=$(( ${LAST_NUM:-0} + 1 ))
+            TAG="v${BASE_VER}-multi.${NEXT_NUM}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "base_ver=${BASE_VER}" >> "$GITHUB_OUTPUT"
