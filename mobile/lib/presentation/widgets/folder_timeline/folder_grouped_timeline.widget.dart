@@ -9,6 +9,7 @@ import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/datetime_extensions.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart';
+import 'package:immich_mobile/presentation/pages/duplicates/duplicates.page.dart';
 import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_timeline_prefs.provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail_tile.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
@@ -519,6 +520,11 @@ class _ControlBar extends StatelessWidget {
                 icon: allCollapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded,
                 label: allCollapsed ? 'กางทั้งหมด' : 'ย่อทั้งหมด',
                 onTap: onToggleCollapseAll,
+              ),
+              const SizedBox(width: 6),
+              DuplicatesEntryButton(
+                folderFilter: selectedMainFolder,
+                compact: true,
               ),
             ],
           ),

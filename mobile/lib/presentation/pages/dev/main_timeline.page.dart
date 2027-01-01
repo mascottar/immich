@@ -1,6 +1,7 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/presentation/pages/duplicates/duplicates.page.dart';
 import 'package:immich_mobile/presentation/widgets/feature_message/feature_message_dialog.widget.dart';
 import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_grouped_timeline.widget.dart';
 import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_timeline_prefs.provider.dart';
@@ -51,7 +52,7 @@ class _MainTimelinePageState extends ConsumerState<MainTimelinePage> {
         floating: true,
         pinned: false,
         snap: false,
-        actions: [PhotosViewModeToggle()],
+        actions: [DuplicatesEntryButton(), PhotosViewModeToggle()],
       ),
       topSliverWidget: SliverToBoxAdapter(child: MemoryLane()),
       showStorageIndicator: true,
