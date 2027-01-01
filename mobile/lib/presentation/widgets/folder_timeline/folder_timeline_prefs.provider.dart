@@ -8,6 +8,7 @@ import 'package:immich_mobile/extensions/asset_extensions.dart';
 import 'package:immich_mobile/providers/api.provider.dart';
 import 'package:immich_mobile/repositories/folder_api.repository.dart';
 import 'package:logging/logging.dart';
+import 'package:openapi/api.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -365,28 +366,82 @@ List<RemoteAssetExif> collapseFolderStackedAssets(
   return result;
 }
 
+class AllStacksIndex {
+  final Map<String, String> assetIdToStackId;
+  final Map<String, String> stackPrimaryIds;
+  final Map<String, int> stackCounts;
+
+  const AllStacksIndex({
+    required this.assetIdToStackId,
+    required this.stackPrimaryIds,
+    required this.stackCounts,
+  });
+
+  static const empty = AllStacksIndex(
+    assetIdToStackId: {},
+    stackPrimaryIds: {},
+    stackCounts: {},
+  );
+}
+
+final allStacksIndexProvider = FutureProvider<AllStacksIndex>((ref) async {
+  try {
+    final stacksApi = StacksApi(ref.watch(apiServiceProvider).apiClient);
+    final stacks = await stacksApi.searchStacks();
+    if (stacks == null || stacks.isEmpty) {
+      return AllStacksIndex.empty;
+    }
+
+    final assetIdToStackId = <String, String>{};
+    final stackPrimaryIds = <String, String>{};
+    final stackCounts = <String, int>{};
+
+    for (final stack in stacks) {
+      stackPrimaryIds[stack.id] = stack.primaryAssetId;
+      stackCounts[stack.id] = stack.assets.length;
+      for (final asset in stack.assets) {
+        assetIdToStackId[asset.id] = stack.id;
+      }
+    }
+
+    return AllStacksIndex(
+      assetIdToStackId: assetIdToStackId,
+      stackPrimaryIds: stackPrimaryIds,
+      stackCounts: stackCounts,
+    );
+  } catch (_) {
+    return AllStacksIndex.empty;
+  }
+});
+
 final folderTimelineAssetsDataProvider = FutureProvider.family<FolderAssetsData, String>((ref, originalPath) async {
   final viewApi = ref.watch(apiServiceProvider).viewApi;
+  final stacksIndex = await ref.watch(allStacksIndexProvider.future);
   final rawList = await viewApi.getAssetsByOriginalPath(originalPath);
   if (rawList == null || rawList.isEmpty) {
     return const FolderAssetsData(assets: [], stackPrimaryIds: {}, stackCounts: {});
   }
 
   final assets = <RemoteAssetExif>[];
-  final stackPrimaryIds = <String, String>{};
-  final stackCounts = <String, int>{};
+  final stackPrimaryIds = Map<String, String>.of(stacksIndex.stackPrimaryIds);
+  final stackCounts = Map<String, int>.of(stacksIndex.stackCounts);
   final localCounts = <String, int>{};
 
   for (final dto in rawList) {
-    final mapped = dto.toDtoWithExif();
+    final dtoStack = dto.stack.orElse(null);
+    final resolvedStackId = dtoStack?.id ?? stacksIndex.assetIdToStackId[dto.id];
+    var mapped = dto.toDtoWithExif();
+    if (resolvedStackId != null && mapped.stackId != resolvedStackId) {
+      mapped = mapped.copyWith(stackId: resolvedStackId);
+    }
     assets.add(mapped);
-    final stackInfo = dto.stack.orElse(null);
-    if (stackInfo != null) {
-      stackPrimaryIds[stackInfo.id] = stackInfo.primaryAssetId;
-      stackCounts[stackInfo.id] = stackInfo.assetCount;
-      localCounts[stackInfo.id] = (localCounts[stackInfo.id] ?? 0) + 1;
-    } else if (mapped.stackId != null) {
-      localCounts[mapped.stackId!] = (localCounts[mapped.stackId!] ?? 0) + 1;
+
+    if (dtoStack != null) {
+      stackPrimaryIds[dtoStack.id] = dtoStack.primaryAssetId;
+      stackCounts[dtoStack.id] = dtoStack.assetCount;
+      localCounts[dtoStack.id] = (localCounts[dtoStack.id] ?? 0) + 1;
+    } else if (resolvedStackId != null) {
+      localCounts[resolvedStackId] = (localCounts[resolvedStackId] ?? 0) + 1;
     }
   }
 

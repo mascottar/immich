@@ -98,7 +98,16 @@ class _StackFolderPageState extends ConsumerState<StackFolderPage> {
     );
 
     final List<RemoteAsset> displayAssets = stackAsync.maybeWhen(
-      data: (list) => list.isNotEmpty ? list : [widget.rootAsset],
+      data: (list) {
+        if (list.isNotEmpty) {
+          return list;
+        }
+        final fallback = widget.initialStack;
+        if (fallback != null && fallback.isNotEmpty) {
+          return sortStackAssets(fallback, sortPrefs);
+        }
+        return [widget.rootAsset];
+      },
       orElse: () {
         final fallback = widget.initialStack;
         if (fallback != null && fallback.isNotEmpty) {

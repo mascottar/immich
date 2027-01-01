@@ -52,7 +52,9 @@ final allStacksGalleryProvider = FutureProvider.autoDispose<List<StackGalleryIte
     if (stack.assets.isEmpty) {
       continue;
     }
-    final mapped = stack.assets.map((a) => a.toDtoWithExif()).toList(growable: false);
+    final mapped = stack.assets
+        .map((a) => a.toDtoWithExif().copyWith(stackId: stack.id))
+        .toList(growable: false);
     final primaryDto = stack.assets.firstWhere(
       (a) => a.id == stack.primaryAssetId,
       orElse: () => stack.assets.first,

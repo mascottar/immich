@@ -161,6 +161,7 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
   }
 
   Future<void> _onRefresh() async {
+    ref.invalidate(allStacksIndexProvider);
     ref.invalidate(folderTimelinePathsProvider);
     ref.invalidate(folderTimelineAssetsProvider);
     ref.invalidate(folderTimelineAssetsDataProvider);
@@ -298,6 +299,7 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
           if (_manualSelectMode && mounted) {
             setState(() => _manualSelectMode = false);
           }
+          ref.invalidate(allStacksIndexProvider);
           ref.invalidate(folderTimelineAssetsProvider);
           ref.invalidate(folderTimelineAssetsDataProvider);
         }
