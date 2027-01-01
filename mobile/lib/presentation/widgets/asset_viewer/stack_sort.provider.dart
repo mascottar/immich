@@ -18,19 +18,27 @@ enum StackSortField {
 class StackSortPrefs {
   final StackSortField field;
   final bool ascending;
+  final bool openStackAsFolder;
+  final FolderAssetDisplayMode stackDisplayMode;
 
   const StackSortPrefs({
     this.field = StackSortField.defaultOrder,
     this.ascending = true,
+    this.openStackAsFolder = false,
+    this.stackDisplayMode = FolderAssetDisplayMode.gridWithName,
   });
 
   StackSortPrefs copyWith({
     StackSortField? field,
     bool? ascending,
+    bool? openStackAsFolder,
+    FolderAssetDisplayMode? stackDisplayMode,
   }) {
     return StackSortPrefs(
       field: field ?? this.field,
       ascending: ascending ?? this.ascending,
+      openStackAsFolder: openStackAsFolder ?? this.openStackAsFolder,
+      stackDisplayMode: stackDisplayMode ?? this.stackDisplayMode,
     );
   }
 
@@ -77,9 +85,18 @@ class StackSortPrefsNotifier extends StateNotifier<StackSortPrefs> {
       final json = jsonDecode(raw) as Map<String, dynamic>;
       final fieldIdx = (json['field'] as int?) ?? 0;
       final asc = (json['ascending'] as bool?) ?? true;
+      final openAsFolder = (json['openStackAsFolder'] as bool?) ?? false;
+      final displayIdx = (json['stackDisplayMode'] as int?) ?? FolderAssetDisplayMode.gridWithName.index;
       final field = StackSortField.values[fieldIdx.clamp(0, StackSortField.values.length - 1)];
+      final displayMode =
+          FolderAssetDisplayMode.values[displayIdx.clamp(0, FolderAssetDisplayMode.values.length - 1)];
       if (mounted) {
-        state = StackSortPrefs(field: field, ascending: asc);
+        state = StackSortPrefs(
+          field: field,
+          ascending: asc,
+          openStackAsFolder: openAsFolder,
+          stackDisplayMode: displayMode,
+        );
       }
     } catch (_) {
       // Fall back to default sort preferences
@@ -90,7 +107,12 @@ class StackSortPrefsNotifier extends StateNotifier<StackSortPrefs> {
     try {
       final file = await _prefsFile();
       await file.writeAsString(
-        jsonEncode({'field': next.field.index, 'ascending': next.ascending}),
+        jsonEncode({
+          'field': next.field.index,
+          'ascending': next.ascending,
+          'openStackAsFolder': next.openStackAsFolder,
+          'stackDisplayMode': next.stackDisplayMode.index,
+        }),
         flush: true,
       );
     } catch (_) {}
@@ -100,7 +122,7 @@ class StackSortPrefsNotifier extends StateNotifier<StackSortPrefs> {
     final bool defaultAsc = field == StackSortField.name || field == StackSortField.defaultOrder;
     final next = state.field == field
         ? state
-        : StackSortPrefs(field: field, ascending: defaultAsc);
+        : state.copyWith(field: field, ascending: defaultAsc);
     state = next;
     unawaited(_save(next));
   }
@@ -110,6 +132,24 @@ class StackSortPrefsNotifier extends StateNotifier<StackSortPrefs> {
       return;
     }
     final next = state.copyWith(ascending: !state.ascending);
+    state = next;
+    unawaited(_save(next));
+  }
+
+  void setOpenStackAsFolder(bool value) {
+    if (state.openStackAsFolder == value) {
+      return;
+    }
+    final next = state.copyWith(openStackAsFolder: value);
+    state = next;
+    unawaited(_save(next));
+  }
+
+  void setStackDisplayMode(FolderAssetDisplayMode mode) {
+    if (state.stackDisplayMode == mode) {
+      return;
+    }
+    final next = state.copyWith(stackDisplayMode: mode);
     state = next;
     unawaited(_save(next));
   }

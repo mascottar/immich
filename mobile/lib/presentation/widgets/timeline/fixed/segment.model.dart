@@ -9,6 +9,8 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart';
+import 'package:immich_mobile/presentation/widgets/asset_viewer/stack_folder.page.dart';
+import 'package:immich_mobile/presentation/widgets/asset_viewer/stack_sort.provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail_tile.widget.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/fixed/row.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/header.widget.dart';
@@ -252,6 +254,16 @@ class _AssetTileWidget extends ConsumerWidget {
       }
 
       ref.read(isPlayingMotionVideoProvider.notifier).playing = false;
+      if (ref.read(stackSortProvider).openStackAsFolder && asset is RemoteAsset && asset.stackId != null) {
+        unawaited(
+          Navigator.of(ctx).push(
+            MaterialPageRoute<void>(
+              builder: (_) => StackFolderPage(rootAsset: asset),
+            ),
+          ),
+        );
+        return;
+      }
       AssetViewer.setAsset(ref, asset, thumbnailSize: remoteSize);
       unawaited(
         ctx.pushRoute(

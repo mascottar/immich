@@ -10,6 +10,8 @@ import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/datetime_extensions.dart';
 import 'package:immich_mobile/presentation/pages/duplicates/duplicates.page.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart';
+import 'package:immich_mobile/presentation/widgets/asset_viewer/stack_folder.page.dart';
+import 'package:immich_mobile/presentation/widgets/asset_viewer/stack_sort.provider.dart';
 import 'package:immich_mobile/presentation/widgets/bottom_sheet/general_bottom_sheet.widget.dart';
 import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_timeline_prefs.provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail_tile.widget.dart';
@@ -1075,6 +1077,16 @@ class _FolderAssetsGridOrList extends ConsumerWidget {
 
   void _openAsset(BuildContext context, WidgetRef ref, int index) {
     final asset = assets[index];
+    if (ref.read(stackSortProvider).openStackAsFolder && asset.stackId != null) {
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => StackFolderPage(rootAsset: asset),
+          ),
+        ),
+      );
+      return;
+    }
     AssetViewer.setAsset(ref, asset);
     unawaited(
       context.pushRoute(

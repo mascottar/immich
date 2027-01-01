@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
+import 'package:immich_mobile/presentation/widgets/asset_viewer/stack_folder.page.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/stack_sort.provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
@@ -125,6 +128,14 @@ class _AssetStackRowState extends ConsumerState<AssetStackRow> {
                                 () => ref.read(stackSortProvider.notifier).toggleDirection(),
                               ),
                             ),
+                          _StackSortChip(
+                            label: sortPrefs.openStackAsFolder ? 'แตะเปิดโฟลเดอร์: ON' : 'แตะเปิดโฟลเดอร์: OFF',
+                            selected: sortPrefs.openStackAsFolder,
+                            accentGreen: sortPrefs.openStackAsFolder,
+                            onTap: () => ref
+                                .read(stackSortProvider.notifier)
+                                .setOpenStackAsFolder(!sortPrefs.openStackAsFolder),
+                          ),
                         ],
                       ),
                     ),
@@ -162,6 +173,46 @@ class _AssetStackRowState extends ConsumerState<AssetStackRow> {
                               color: (_sortExpanded || isCustomSort)
                                   ? const Color(0xFF8AB4F8)
                                   : Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Tooltip(
+                        message: 'ดูภาพใน Stack แบบโฟลเดอร์ (${stack.length} รายการ)',
+                        child: GestureDetector(
+                          onTap: () => unawaited(
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => StackFolderPage(
+                                  rootAsset: stack.first,
+                                  initialStack: stack,
+                                ),
+                              ),
+                            ),
+                          ),
+                          child: Container(
+                            height: 40,
+                            padding: const EdgeInsets.symmetric(horizontal: 9),
+                            decoration: BoxDecoration(
+                              color: const Color(0xCC2A1F3D),
+                              borderRadius: const BorderRadius.all(Radius.circular(10)),
+                              border: Border.all(color: const Color(0xFFD8B4FE).withValues(alpha: 0.65)),
+                            ),
+                            alignment: Alignment.center,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.grid_view_rounded, size: 15, color: Color(0xFFD8B4FE)),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '${stack.length}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFFD8B4FE),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
