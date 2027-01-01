@@ -57,6 +57,12 @@ class PhotosViewModeToggle extends ConsumerWidget {
               selected: mode == PhotosViewMode.folder,
               onTap: () => ref.read(folderTimelinePrefsProvider.notifier).setViewMode(PhotosViewMode.folder),
             ),
+            _ModePillItem(
+              label: compact ? null : 'Stack',
+              icon: Icons.layers_outlined,
+              selected: mode == PhotosViewMode.stacks,
+              onTap: () => ref.read(folderTimelinePrefsProvider.notifier).setViewMode(PhotosViewMode.stacks),
+            ),
           ],
         ),
       ),
@@ -157,6 +163,7 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
   Future<void> _onRefresh() async {
     ref.invalidate(folderTimelinePathsProvider);
     ref.invalidate(folderTimelineAssetsProvider);
+    ref.invalidate(folderTimelineAssetsDataProvider);
     await ref.read(folderTimelinePathsProvider.future);
   }
 
@@ -251,6 +258,21 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
                     Navigator.of(sheetCtx).pop();
                   },
                 ),
+                const Divider(height: 20),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('ยุบรวมภาพใน Stack', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                  subtitle: const Text(
+                    'แสดงเฉพาะภาพหน้าปกพร้อมป้ายจำนวนรูปแทนการแสดงซ้ำทุกใบ',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  value: prefs.collapseStacksInFolder,
+                  onChanged: (val) {
+                    notifier.setCollapseStacksInFolder(val);
+                    Navigator.of(sheetCtx).pop();
+                  },
+                ),
               ],
             ),
           ),
@@ -277,6 +299,7 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
             setState(() => _manualSelectMode = false);
           }
           ref.invalidate(folderTimelineAssetsProvider);
+          ref.invalidate(folderTimelineAssetsDataProvider);
         }
       },
     );
@@ -456,6 +479,7 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
                           group: group,
                           expanded: expanded,
                           isSelectionActive: isSelectionActive,
+                          collapseStacks: prefs.collapseStacksInFolder,
                           assetSortMode: prefs.assetSortMode,
                           displayMode: prefs.displayMode,
                           onToggleExpanded: () => _toggleFolder(group.originalPath),
@@ -900,6 +924,7 @@ class _FolderAccordionCard extends ConsumerWidget {
   final FolderTimelineGroup group;
   final bool expanded;
   final bool isSelectionActive;
+  final bool collapseStacks;
   final FolderAssetSortMode assetSortMode;
   final FolderAssetDisplayMode displayMode;
   final VoidCallback onToggleExpanded;
@@ -910,6 +935,7 @@ class _FolderAccordionCard extends ConsumerWidget {
     required this.group,
     required this.expanded,
     required this.isSelectionActive,
+    required this.collapseStacks,
     required this.assetSortMode,
     required this.displayMode,
     required this.onToggleExpanded,
@@ -919,8 +945,13 @@ class _FolderAccordionCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = context.colorScheme;
-    final assetsAsync = expanded ? ref.watch(folderTimelineAssetsProvider(group.originalPath)) : null;
-    final loadedAssets = assetsAsync?.valueOrNull;
+    final assetsAsync = expanded ? ref.watch(folderTimelineAssetsDataProvider(group.originalPath)) : null;
+    final assetsData = assetsAsync?.valueOrNull;
+    final loadedAssets = assetsData == null
+        ? null
+        : (collapseStacks
+              ? collapseFolderStackedAssets(sortFolderAssets(assetsData.assets, assetSortMode), assetsData)
+              : sortFolderAssets(assetsData.assets, assetSortMode));
     final loadedCount = loadedAssets?.length;
     final selectedAssets = ref.watch(multiSelectProvider.select((s) => s.selectedAssets));
     final allFolderSelected = loadedAssets != null &&
@@ -1033,8 +1064,8 @@ class _FolderAccordionCard extends ConsumerWidget {
                   ],
                 ),
               ),
-              data: (rawAssets) {
-                if (rawAssets.isEmpty) {
+              data: (data) {
+                if (data.assets.isEmpty) {
                   return Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     child: Text(
@@ -1044,11 +1075,13 @@ class _FolderAccordionCard extends ConsumerWidget {
                   );
                 }
 
-                final sorted = sortFolderAssets(rawAssets, assetSortMode);
+                final sorted = sortFolderAssets(data.assets, assetSortMode);
+                final visible = collapseStacks ? collapseFolderStackedAssets(sorted, data) : sorted;
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
                   child: _FolderAssetsGridOrList(
-                    assets: sorted,
+                    assets: visible,
+                    stackCounts: collapseStacks ? data.stackCounts : const {},
                     displayMode: displayMode,
                     isSelectionActive: isSelectionActive,
                     onEnterSelectMode: onEnterSelectMode,
@@ -1064,12 +1097,14 @@ class _FolderAccordionCard extends ConsumerWidget {
 
 class _FolderAssetsGridOrList extends ConsumerWidget {
   final List<RemoteAssetExif> assets;
+  final Map<String, int> stackCounts;
   final FolderAssetDisplayMode displayMode;
   final bool isSelectionActive;
   final VoidCallback onEnterSelectMode;
 
   const _FolderAssetsGridOrList({
     required this.assets,
+    required this.stackCounts,
     required this.displayMode,
     required this.isSelectionActive,
     required this.onEnterSelectMode,
@@ -1128,6 +1163,40 @@ class _FolderAssetsGridOrList extends ConsumerWidget {
     );
   }
 
+  Widget _buildStackCountBadge(RemoteAssetExif asset) {
+    final stackId = asset.stackId;
+    if (stackId == null) {
+      return const SizedBox.shrink();
+    }
+    final count = stackCounts[stackId];
+    if (count == null || count < 2) {
+      return const SizedBox.shrink();
+    }
+    return Positioned(
+      top: 4,
+      right: 4,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+        decoration: BoxDecoration(
+          color: const Color(0xDD141020),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: const Color(0xAAD8B4FE)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.layers_rounded, size: 10, color: Color(0xFFD8B4FE)),
+            const SizedBox(width: 2),
+            Text(
+              '$count',
+              style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFFD8B4FE)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = context.colorScheme;
@@ -1166,6 +1235,7 @@ class _FolderAssetsGridOrList extends ConsumerWidget {
                             fit: StackFit.expand,
                             children: [
                               ThumbnailTile(asset, lockSelection: true),
+                              _buildStackCountBadge(asset),
                               _buildSelectionOverlay(context, isSelected),
                             ],
                           ),
@@ -1237,6 +1307,7 @@ class _FolderAssetsGridOrList extends ConsumerWidget {
                       fit: StackFit.expand,
                       children: [
                         ThumbnailTile(asset, lockSelection: true),
+                        _buildStackCountBadge(asset),
                         _buildSelectionOverlay(context, isSelected),
                       ],
                     ),
@@ -1289,6 +1360,7 @@ class _FolderAssetsGridOrList extends ConsumerWidget {
               fit: StackFit.expand,
               children: [
                 ThumbnailTile(asset, lockSelection: true),
+                _buildStackCountBadge(asset),
                 _buildSelectionOverlay(context, isSelected),
               ],
             ),

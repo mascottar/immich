@@ -4,12 +4,14 @@ import 'dart:io';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/extensions/asset_extensions.dart';
+import 'package:immich_mobile/providers/api.provider.dart';
 import 'package:immich_mobile/repositories/folder_api.repository.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-enum PhotosViewMode { timeline, folder }
+enum PhotosViewMode { timeline, folder, stacks }
 
 enum FolderSortMode { nameAsc, nameDesc }
 
@@ -22,12 +24,14 @@ class FolderTimelinePrefs {
   final FolderSortMode folderSortMode;
   final FolderAssetSortMode assetSortMode;
   final FolderAssetDisplayMode displayMode;
+  final bool collapseStacksInFolder;
 
   const FolderTimelinePrefs({
     this.viewMode = PhotosViewMode.timeline,
     this.folderSortMode = FolderSortMode.nameAsc,
     this.assetSortMode = FolderAssetSortMode.fileNameAsc,
     this.displayMode = FolderAssetDisplayMode.gridWithName,
+    this.collapseStacksInFolder = true,
   });
 
   FolderTimelinePrefs copyWith({
@@ -35,12 +39,14 @@ class FolderTimelinePrefs {
     FolderSortMode? folderSortMode,
     FolderAssetSortMode? assetSortMode,
     FolderAssetDisplayMode? displayMode,
+    bool? collapseStacksInFolder,
   }) {
     return FolderTimelinePrefs(
       viewMode: viewMode ?? this.viewMode,
       folderSortMode: folderSortMode ?? this.folderSortMode,
       assetSortMode: assetSortMode ?? this.assetSortMode,
       displayMode: displayMode ?? this.displayMode,
+      collapseStacksInFolder: collapseStacksInFolder ?? this.collapseStacksInFolder,
     );
   }
 
@@ -49,6 +55,7 @@ class FolderTimelinePrefs {
     'folderSortMode': folderSortMode.name,
     'assetSortMode': assetSortMode.name,
     'displayMode': displayMode.name,
+    'collapseStacksInFolder': collapseStacksInFolder,
   };
 
   factory FolderTimelinePrefs.fromJson(Map<String, dynamic> json) {
@@ -68,6 +75,7 @@ class FolderTimelinePrefs {
       folderSortMode: parseEnum(FolderSortMode.values, json['folderSortMode'], FolderSortMode.nameAsc),
       assetSortMode: parseEnum(FolderAssetSortMode.values, json['assetSortMode'], FolderAssetSortMode.fileNameAsc),
       displayMode: parseEnum(FolderAssetDisplayMode.values, json['displayMode'], FolderAssetDisplayMode.gridWithName),
+      collapseStacksInFolder: (json['collapseStacksInFolder'] as bool?) ?? true,
     );
   }
 }
@@ -139,6 +147,14 @@ class FolderTimelinePrefsNotifier extends StateNotifier<FolderTimelinePrefs> {
       return;
     }
     state = state.copyWith(displayMode: mode);
+    unawaited(_save(state));
+  }
+
+  void setCollapseStacksInFolder(bool value) {
+    if (state.collapseStacksInFolder == value) {
+      return;
+    }
+    state = state.copyWith(collapseStacksInFolder: value);
     unawaited(_save(state));
   }
 }
@@ -299,4 +315,88 @@ final folderTimelinePathsProvider = FutureProvider<List<String>>((ref) async {
 
 final folderTimelineAssetsProvider = FutureProvider.family<List<RemoteAssetExif>, String>((ref, originalPath) async {
   return ref.watch(folderApiRepositoryProvider).getAssetsForPath(originalPath);
+});
+
+class FolderAssetsData {
+  final List<RemoteAssetExif> assets;
+  final Map<String, String> stackPrimaryIds;
+  final Map<String, int> stackCounts;
+
+  const FolderAssetsData({
+    required this.assets,
+    required this.stackPrimaryIds,
+    required this.stackCounts,
+  });
+}
+
+List<RemoteAssetExif> collapseFolderStackedAssets(
+  List<RemoteAssetExif> sortedAssets,
+  FolderAssetsData data,
+) {
+  if (sortedAssets.isEmpty) {
+    return sortedAssets;
+  }
+
+  // Group assets by stackId to find the best representative (primaryAssetId first)
+  final Map<String, RemoteAssetExif> representativeByStack = {};
+  for (final asset in sortedAssets) {
+    final stackId = asset.stackId;
+    if (stackId == null) {
+      continue;
+    }
+    final primaryId = data.stackPrimaryIds[stackId];
+    if (!representativeByStack.containsKey(stackId) || (primaryId != null && asset.id == primaryId)) {
+      representativeByStack[stackId] = asset;
+    }
+  }
+
+  final emittedStacks = <String>{};
+  final result = <RemoteAssetExif>[];
+  for (final asset in sortedAssets) {
+    final stackId = asset.stackId;
+    if (stackId == null) {
+      result.add(asset);
+      continue;
+    }
+    if (emittedStacks.add(stackId)) {
+      result.add(representativeByStack[stackId]!);
+    }
+  }
+  return result;
+}
+
+final folderTimelineAssetsDataProvider = FutureProvider.family<FolderAssetsData, String>((ref, originalPath) async {
+  final viewApi = ref.watch(apiServiceProvider).viewApi;
+  final rawList = await viewApi.getAssetsByOriginalPath(originalPath);
+  if (rawList == null || rawList.isEmpty) {
+    return const FolderAssetsData(assets: [], stackPrimaryIds: {}, stackCounts: {});
+  }
+
+  final assets = <RemoteAssetExif>[];
+  final stackPrimaryIds = <String, String>{};
+  final stackCounts = <String, int>{};
+  final localCounts = <String, int>{};
+
+  for (final dto in rawList) {
+    final mapped = dto.toDtoWithExif();
+    assets.add(mapped);
+    final stackInfo = dto.stack.orElse(null);
+    if (stackInfo != null) {
+      stackPrimaryIds[stackInfo.id] = stackInfo.primaryAssetId;
+      stackCounts[stackInfo.id] = stackInfo.assetCount;
+      localCounts[stackInfo.id] = (localCounts[stackInfo.id] ?? 0) + 1;
+    } else if (mapped.stackId != null) {
+      localCounts[mapped.stackId!] = (localCounts[mapped.stackId!] ?? 0) + 1;
+    }
+  }
+
+  for (final entry in localCounts.entries) {
+    stackCounts.putIfAbsent(entry.key, () => entry.value);
+  }
+
+  return FolderAssetsData(
+    assets: assets,
+    stackPrimaryIds: stackPrimaryIds,
+    stackCounts: stackCounts,
+  );
 });

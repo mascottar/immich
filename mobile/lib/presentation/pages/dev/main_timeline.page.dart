@@ -5,6 +5,7 @@ import 'package:immich_mobile/presentation/pages/duplicates/duplicates.page.dart
 import 'package:immich_mobile/presentation/widgets/feature_message/feature_message_dialog.widget.dart';
 import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_grouped_timeline.widget.dart';
 import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_timeline_prefs.provider.dart';
+import 'package:immich_mobile/presentation/widgets/folder_timeline/stacks_timeline.widget.dart';
 import 'package:immich_mobile/presentation/widgets/memory/memory_lane.widget.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/feature_message.provider.dart';
@@ -45,6 +46,9 @@ class _MainTimelinePageState extends ConsumerState<MainTimelinePage> {
     final viewMode = ref.watch(folderTimelinePrefsProvider.select((p) => p.viewMode));
     if (viewMode == PhotosViewMode.folder) {
       return const FolderGroupedTimelineView();
+    }
+    if (viewMode == PhotosViewMode.stacks) {
+      return const StacksTimelineView();
     }
 
     return const Timeline(
