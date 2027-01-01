@@ -186,6 +186,7 @@ class _AssetStackRowState extends ConsumerState<AssetStackRow> {
                                 builder: (_) => StackFolderPage(
                                   rootAsset: stack.first,
                                   initialStack: stack,
+                                  openedFromViewer: true,
                                 ),
                               ),
                             ),

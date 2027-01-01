@@ -14,6 +14,7 @@ import 'package:immich_mobile/presentation/widgets/asset_viewer/stack_sort.provi
 import 'package:immich_mobile/presentation/widgets/bottom_sheet/general_bottom_sheet.widget.dart';
 import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_timeline_prefs.provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail_tile.widget.dart';
+import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
@@ -22,11 +23,13 @@ import 'package:intl/intl.dart';
 class StackFolderPage extends ConsumerStatefulWidget {
   final RemoteAsset rootAsset;
   final List<RemoteAsset>? initialStack;
+  final bool openedFromViewer;
 
   const StackFolderPage({
     super.key,
     required this.rootAsset,
     this.initialStack,
+    this.openedFromViewer = false,
   });
 
   @override
@@ -38,6 +41,15 @@ class _StackFolderPageState extends ConsumerState<StackFolderPage> {
 
   void _openAsset(BuildContext context, List<RemoteAsset> assets, int index) {
     final asset = assets[index];
+    final isViewerOnTop = widget.openedFromViewer || context.router.current.name == AssetViewerRoute.name;
+    if (isViewerOnTop) {
+      final viewerNotifier = ref.read(assetViewerProvider.notifier);
+      viewerNotifier.setAsset(asset);
+      viewerNotifier.setStackIndex(index);
+      Navigator.of(context).pop();
+      return;
+    }
+
     AssetViewer.setAsset(ref, asset);
     unawaited(
       context.pushRoute(
