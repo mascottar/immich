@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_timeline_prefs.provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 enum StackSortField {
   defaultOrder,
@@ -53,18 +56,27 @@ class StackSortPrefs {
 }
 
 class StackSortPrefsNotifier extends StateNotifier<StackSortPrefs> {
-  static const _kField = 'immich_multi_stack_sort_field';
-  static const _kAsc = 'immich_multi_stack_sort_asc';
+  static const _fileName = 'immich_multi_stack_sort_prefs.json';
 
   StackSortPrefsNotifier() : super(const StackSortPrefs()) {
     unawaited(_load());
   }
 
+  Future<File> _prefsFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File(p.join(dir.path, _fileName));
+  }
+
   Future<void> _load() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final fieldIdx = prefs.getInt(_kField) ?? 0;
-      final asc = prefs.getBool(_kAsc) ?? true;
+      final file = await _prefsFile();
+      if (!file.existsSync()) {
+        return;
+      }
+      final raw = await file.readAsString();
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      final fieldIdx = (json['field'] as int?) ?? 0;
+      final asc = (json['ascending'] as bool?) ?? true;
       final field = StackSortField.values[fieldIdx.clamp(0, StackSortField.values.length - 1)];
       if (mounted) {
         state = StackSortPrefs(field: field, ascending: asc);
@@ -76,9 +88,11 @@ class StackSortPrefsNotifier extends StateNotifier<StackSortPrefs> {
 
   Future<void> _save(StackSortPrefs next) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(_kField, next.field.index);
-      await prefs.setBool(_kAsc, next.ascending);
+      final file = await _prefsFile();
+      await file.writeAsString(
+        jsonEncode({'field': next.field.index, 'ascending': next.ascending}),
+        flush: true,
+      );
     } catch (_) {}
   }
 
@@ -118,22 +132,18 @@ List<RemoteAsset> sortStackAssets(List<RemoteAsset> assets, StackSortPrefs prefs
     switch (prefs.field) {
       case StackSortField.defaultOrder:
         cmp = 0;
-        break;
       case StackSortField.name:
         cmp = compareNatural(a.name, b.name);
-        break;
       case StackSortField.createdAt:
         cmp = a.createdAt.compareTo(b.createdAt);
         if (cmp == 0) {
           cmp = compareNatural(a.name, b.name);
         }
-        break;
       case StackSortField.updatedAt:
         cmp = a.updatedAt.compareTo(b.updatedAt);
         if (cmp == 0) {
           cmp = compareNatural(a.name, b.name);
         }
-        break;
     }
     return cmp * dir;
   });

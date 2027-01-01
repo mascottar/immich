@@ -537,7 +537,7 @@ class _DuplicatesPageState extends ConsumerState<DuplicatesPage> {
                         child: ListView.separated(
                           padding: const EdgeInsets.fromLTRB(12, 12, 12, 92),
                           itemCount: visibleGroups.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 12),
+                          separatorBuilder: (_, _) => const SizedBox(height: 12),
                           itemBuilder: (context, index) {
                             final group = visibleGroups[index];
                             final keepIds = _effectiveKeepIds(group);
@@ -794,7 +794,7 @@ class _DuplicateAssetTile extends StatelessWidget {
                       thumbhash: asset.thumbhash ?? '',
                     ),
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
+                    errorBuilder: (_, _, _) => Container(
                       color: cs.surfaceContainerHighest,
                       alignment: Alignment.center,
                       child: const Icon(Icons.broken_image_outlined),
@@ -970,12 +970,14 @@ class _QuickComparePageState extends State<_QuickComparePage> {
       type: AssetMediaSize.preview,
       thumbhash: asset.thumbhash,
     );
-    final exif = asset.exifInfo;
+    final exif = asset.exifInfo.orElse(null);
+    final fNumber = exif?.fNumber.orElse(null);
+    final iso = exif?.iso.orElse(null);
     final exifLine = [
       assetResolutionLabel(asset),
       formatBytesCompact(assetFileSizeBytes(asset)),
-      if (exif?.fNumber != null) 'f/${exif!.fNumber}',
-      if (exif?.iso != null) 'ISO ${exif!.iso}',
+      if (fNumber != null) 'f/$fNumber',
+      if (iso != null) 'ISO $iso',
     ].join(' • ');
 
     return Container(
@@ -997,7 +999,7 @@ class _QuickComparePageState extends State<_QuickComparePage> {
             child: Image(
               image: RemoteImageProvider(url: previewUrl),
               fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const Center(
+              errorBuilder: (_, _, _) => const Center(
                 child: Icon(Icons.broken_image_outlined, color: Colors.white54, size: 40),
               ),
             ),

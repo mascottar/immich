@@ -54,18 +54,20 @@ bool assetMatchesFolderQuery(AssetResponseDto asset, String folderQuery) {
 }
 
 int assetFileSizeBytes(AssetResponseDto asset) {
-  return asset.exifInfo?.fileSizeInByte ?? 0;
+  return asset.exifInfo.orElse(null)?.fileSizeInByte.orElse(null) ?? 0;
 }
 
 int assetPixelCount(AssetResponseDto asset) {
-  final w = asset.exifInfo?.exifImageWidth ?? asset.width ?? 0;
-  final h = asset.exifInfo?.exifImageHeight ?? asset.height ?? 0;
+  final exif = asset.exifInfo.orElse(null);
+  final w = exif?.exifImageWidth.orElse(null) ?? asset.width ?? 0;
+  final h = exif?.exifImageHeight.orElse(null) ?? asset.height ?? 0;
   return w * h;
 }
 
 String assetResolutionLabel(AssetResponseDto asset) {
-  final w = asset.exifInfo?.exifImageWidth ?? asset.width;
-  final h = asset.exifInfo?.exifImageHeight ?? asset.height;
+  final exif = asset.exifInfo.orElse(null);
+  final w = exif?.exifImageWidth.orElse(null) ?? asset.width;
+  final h = exif?.exifImageHeight.orElse(null) ?? asset.height;
   if (w == null || h == null || w <= 0 || h <= 0) {
     return '—';
   }
