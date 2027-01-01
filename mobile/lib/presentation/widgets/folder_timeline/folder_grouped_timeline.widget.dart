@@ -10,9 +10,11 @@ import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/datetime_extensions.dart';
 import 'package:immich_mobile/presentation/pages/duplicates/duplicates.page.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart';
+import 'package:immich_mobile/presentation/widgets/bottom_sheet/general_bottom_sheet.widget.dart';
 import 'package:immich_mobile/presentation/widgets/folder_timeline/folder_timeline_prefs.provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail_tile.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
+import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/utils/bytes_units.dart';
 import 'package:immich_mobile/widgets/common/immich_sliver_app_bar.dart';
@@ -116,6 +118,7 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
   String? _selectedMainFolder;
   bool _isPickerOpen = false;
   bool _allCollapsed = false;
+  bool _manualSelectMode = false;
   final Set<String> _toggledPaths = <String>{};
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
@@ -170,7 +173,8 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
 
   void _showSortBottomSheet(BuildContext context, FolderTimelinePrefs prefs) {
     final notifier = ref.read(folderTimelinePrefsProvider.notifier);
-    showModalBottomSheet<void>(
+    unawaited(
+      showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (sheetCtx) {
@@ -250,6 +254,7 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
           ),
         );
       },
+      ),
     );
   }
 
@@ -257,7 +262,29 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
   Widget build(BuildContext context) {
     final prefs = ref.watch(folderTimelinePrefsProvider);
     final pathsAsync = ref.watch(folderTimelinePathsProvider);
+    final multiSelectState = ref.watch(multiSelectProvider);
+    final isMultiSelectEnabled = multiSelectState.isEnabled;
+    final isSelectionActive = _manualSelectMode || isMultiSelectEnabled;
     final cs = context.colorScheme;
+
+    ref.listen<bool>(
+      multiSelectProvider.select((s) => s.isEnabled),
+      (prev, next) {
+        if (prev == true && !next) {
+          if (_manualSelectMode && mounted) {
+            setState(() => _manualSelectMode = false);
+          }
+          ref.invalidate(folderTimelineAssetsProvider);
+        }
+      },
+    );
+
+    void exitSelectionMode() {
+      ref.read(multiSelectProvider.notifier).reset();
+      if (_manualSelectMode && mounted) {
+        setState(() => _manualSelectMode = false);
+      }
+    }
 
     final List<FolderTimelineGroup> scrubberGroups = pathsAsync.maybeWhen(
       data: (rawPaths) {
@@ -272,14 +299,37 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
       orElse: () => const [],
     );
 
-    return Stack(
-      children: [
-        RefreshIndicator(
-          onRefresh: _onRefresh,
-          child: CustomScrollView(
-            controller: _scrollController,
-            slivers: [
-          const ImmichSliverAppBar(floating: true, pinned: true, snap: false, actions: [PhotosViewModeToggle()]),
+    return PopScope(
+      canPop: !isSelectionActive,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && isSelectionActive) {
+          exitSelectionMode();
+        }
+      },
+      child: BackButtonListener(
+        onBackButtonPressed: () async {
+          if (!isSelectionActive) {
+            return false;
+          }
+          exitSelectionMode();
+          return true;
+        },
+        child: Stack(
+          children: [
+            RefreshIndicator(
+              onRefresh: _onRefresh,
+              child: CustomScrollView(
+                controller: _scrollController,
+                slivers: [
+                  const ImmichSliverAppBar(floating: true, pinned: true, snap: false, actions: [PhotosViewModeToggle()]),
+                  if (isSelectionActive)
+                    SliverToBoxAdapter(
+                      child: _SelectionBannerBar(
+                        selectedCount: multiSelectState.selectedAssets.length,
+                        onCancel: exitSelectionMode,
+                        onClear: () => ref.read(multiSelectProvider.notifier).reset(),
+                      ),
+                    ),
           pathsAsync.when(
             loading: () => const SliverFillRemaining(
               hasScrollBody: false,
@@ -349,6 +399,7 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
                       selectedMainFolder: activeMainFolder,
                       isPickerOpen: _isPickerOpen,
                       allCollapsed: _allCollapsed,
+                      isSelectionActive: isSelectionActive,
                       sortLabel: _assetSortLabel(prefs.assetSortMode),
                       displayMode: prefs.displayMode,
                       onTogglePicker: () => setState(() => _isPickerOpen = !_isPickerOpen),
@@ -357,6 +408,13 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
                         _isPickerOpen = false;
                       }),
                       onToggleCollapseAll: _toggleCollapseAll,
+                      onToggleSelectMode: () {
+                        if (isSelectionActive) {
+                          exitSelectionMode();
+                        } else {
+                          setState(() => _manualSelectMode = true);
+                        }
+                      },
                       onTapSort: () => _showSortBottomSheet(context, prefs),
                       onChangeDisplayMode: (m) => ref.read(folderTimelinePrefsProvider.notifier).setDisplayMode(m),
                     ),
@@ -384,7 +442,7 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
 
                   // Folder Accordion Sections
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+                    padding: EdgeInsets.fromLTRB(12, 10, 12, isMultiSelectEnabled ? 180 : 24),
                     sliver: SliverList.separated(
                       itemCount: visibleGroups.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
@@ -395,9 +453,15 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
                           key: ValueKey(group.originalPath),
                           group: group,
                           expanded: expanded,
+                          isSelectionActive: isSelectionActive,
                           assetSortMode: prefs.assetSortMode,
                           displayMode: prefs.displayMode,
                           onToggleExpanded: () => _toggleFolder(group.originalPath),
+                          onEnterSelectMode: () {
+                            if (!_manualSelectMode) {
+                              setState(() => _manualSelectMode = true);
+                            }
+                          },
                         );
                       },
                     ),
@@ -408,15 +472,69 @@ class _FolderGroupedTimelineViewState extends ConsumerState<FolderGroupedTimelin
           ),
         ],
       ),
+            ),
+            if (scrubberGroups.isNotEmpty && !isMultiSelectEnabled)
+              Positioned.fill(
+                child: _FolderScrollbarOverlay(
+                  controller: _scrollController,
+                  groups: scrubberGroups,
+                ),
+              ),
+            if (isMultiSelectEnabled)
+              const Positioned.fill(
+                child: GeneralBottomSheet(minChildSize: 0.23),
+              ),
+          ],
         ),
-        if (scrubberGroups.isNotEmpty)
-          Positioned.fill(
-            child: _FolderScrollbarOverlay(
-              controller: _scrollController,
-              groups: scrubberGroups,
+      ),
+    );
+  }
+}
+
+class _SelectionBannerBar extends StatelessWidget {
+  final int selectedCount;
+  final VoidCallback onCancel;
+  final VoidCallback onClear;
+
+  const _SelectionBannerBar({
+    required this.selectedCount,
+    required this.onCancel,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: cs.primaryContainer.withValues(alpha: 0.35),
+        border: Border(bottom: BorderSide(color: cs.primary.withValues(alpha: 0.4))),
+      ),
+      child: Row(
+        children: [
+          _SmallActionPill(
+            icon: Icons.close_rounded,
+            label: 'ยกเลิก',
+            onTap: onCancel,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              selectedCount > 0 ? 'เลือกแล้ว $selectedCount รูป' : 'แตะที่รูปเพื่อเลือกหลายรายการ',
+              style: context.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-      ],
+          if (selectedCount > 0)
+            TextButton(
+              onPressed: onClear,
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              child: const Text('ล้างที่เลือก'),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -426,11 +544,13 @@ class _ControlBar extends StatelessWidget {
   final String? selectedMainFolder;
   final bool isPickerOpen;
   final bool allCollapsed;
+  final bool isSelectionActive;
   final String sortLabel;
   final FolderAssetDisplayMode displayMode;
   final VoidCallback onTogglePicker;
   final VoidCallback onClearMainFolder;
   final VoidCallback onToggleCollapseAll;
+  final VoidCallback onToggleSelectMode;
   final VoidCallback onTapSort;
   final ValueChanged<FolderAssetDisplayMode> onChangeDisplayMode;
 
@@ -439,11 +559,13 @@ class _ControlBar extends StatelessWidget {
     required this.selectedMainFolder,
     required this.isPickerOpen,
     required this.allCollapsed,
+    required this.isSelectionActive,
     required this.sortLabel,
     required this.displayMode,
     required this.onTogglePicker,
     required this.onClearMainFolder,
     required this.onToggleCollapseAll,
+    required this.onToggleSelectMode,
     required this.onTapSort,
     required this.onChangeDisplayMode,
   });
@@ -525,6 +647,13 @@ class _ControlBar extends StatelessWidget {
               DuplicatesEntryButton(
                 folderFilter: selectedMainFolder,
                 compact: true,
+              ),
+              const SizedBox(width: 4),
+              _SmallActionPill(
+                icon: isSelectionActive ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                label: isSelectionActive ? 'เสร็จสิ้น' : 'เลือก',
+                highlighted: isSelectionActive,
+                onTap: onToggleSelectMode,
               ),
             ],
           ),
@@ -768,24 +897,33 @@ class _MainFolderPickerDrawer extends StatelessWidget {
 class _FolderAccordionCard extends ConsumerWidget {
   final FolderTimelineGroup group;
   final bool expanded;
+  final bool isSelectionActive;
   final FolderAssetSortMode assetSortMode;
   final FolderAssetDisplayMode displayMode;
   final VoidCallback onToggleExpanded;
+  final VoidCallback onEnterSelectMode;
 
   const _FolderAccordionCard({
     super.key,
     required this.group,
     required this.expanded,
+    required this.isSelectionActive,
     required this.assetSortMode,
     required this.displayMode,
     required this.onToggleExpanded,
+    required this.onEnterSelectMode,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = context.colorScheme;
     final assetsAsync = expanded ? ref.watch(folderTimelineAssetsProvider(group.originalPath)) : null;
-    final loadedCount = assetsAsync?.valueOrNull?.length;
+    final loadedAssets = assetsAsync?.valueOrNull;
+    final loadedCount = loadedAssets?.length;
+    final selectedAssets = ref.watch(multiSelectProvider.select((s) => s.selectedAssets));
+    final allFolderSelected = loadedAssets != null &&
+        loadedAssets.isNotEmpty &&
+        loadedAssets.every((a) => selectedAssets.contains(a));
 
     return Container(
       decoration: BoxDecoration(
@@ -842,7 +980,18 @@ class _FolderAccordionCard extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  if (loadedCount != null) ...[
+                  if (isSelectionActive && loadedAssets != null && loadedAssets.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    _SmallActionPill(
+                      icon: allFolderSelected ? Icons.deselect_rounded : Icons.select_all_rounded,
+                      label: allFolderSelected ? 'ยกเลิกโฟลเดอร์' : 'เลือกทั้งโฟลเดอร์',
+                      highlighted: allFolderSelected,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        ref.read(multiSelectProvider.notifier).toggleBucketSelectionByAssets(loadedAssets);
+                      },
+                    ),
+                  ] else if (loadedCount != null) ...[
                     const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -896,7 +1045,12 @@ class _FolderAccordionCard extends ConsumerWidget {
                 final sorted = sortFolderAssets(rawAssets, assetSortMode);
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                  child: _FolderAssetsGridOrList(assets: sorted, displayMode: displayMode),
+                  child: _FolderAssetsGridOrList(
+                    assets: sorted,
+                    displayMode: displayMode,
+                    isSelectionActive: isSelectionActive,
+                    onEnterSelectMode: onEnterSelectMode,
+                  ),
                 );
               },
             ),
@@ -909,8 +1063,15 @@ class _FolderAccordionCard extends ConsumerWidget {
 class _FolderAssetsGridOrList extends ConsumerWidget {
   final List<RemoteAssetExif> assets;
   final FolderAssetDisplayMode displayMode;
+  final bool isSelectionActive;
+  final VoidCallback onEnterSelectMode;
 
-  const _FolderAssetsGridOrList({required this.assets, required this.displayMode});
+  const _FolderAssetsGridOrList({
+    required this.assets,
+    required this.displayMode,
+    required this.isSelectionActive,
+    required this.onEnterSelectMode,
+  });
 
   void _openAsset(BuildContext context, WidgetRef ref, int index) {
     final asset = assets[index];
@@ -925,32 +1086,78 @@ class _FolderAssetsGridOrList extends ConsumerWidget {
     );
   }
 
+  void _toggleSelection(WidgetRef ref, RemoteAssetExif asset) {
+    unawaited(HapticFeedback.selectionClick());
+    onEnterSelectMode();
+    ref.read(multiSelectProvider.notifier).toggleAssetSelection(asset);
+  }
+
+  Widget _buildSelectionOverlay(BuildContext context, bool isSelected) {
+    final cs = context.colorScheme;
+    if (!isSelectionActive && !isSelected) {
+      return const SizedBox.shrink();
+    }
+    return Positioned(
+      top: 5,
+      left: 5,
+      child: Container(
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: isSelected ? cs.primary : Colors.black.withValues(alpha: 0.45),
+          border: Border.all(
+            color: isSelected ? cs.primary : Colors.white.withValues(alpha: 0.85),
+            width: 1.6,
+          ),
+        ),
+        child: isSelected ? Icon(Icons.check_rounded, size: 15, color: cs.onPrimary) : null,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = context.colorScheme;
     final width = MediaQuery.sizeOf(context).width;
+    final selectedAssets = ref.watch(multiSelectProvider.select((s) => s.selectedAssets));
 
     if (displayMode == FolderAssetDisplayMode.list) {
       return Column(
         children: List.generate(assets.length, (index) {
           final asset = assets[index];
+          final isSelected = selectedAssets.contains(asset);
           final sizeStr = asset.exifInfo.fileSize != null ? '${formatBytes(asset.exifInfo.fileSize ?? 0)} • ' : '';
           final dateStr = DateFormat.yMMMd(resolvedDateTimeLocale()).format(asset.createdAt.toLocal());
           return Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Material(
-              color: cs.surfaceContainer,
-              borderRadius: BorderRadius.circular(10),
+              color: isSelected ? cs.primaryContainer.withValues(alpha: 0.35) : cs.surfaceContainer,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: isSelected ? BorderSide(color: cs.primary, width: 1.6) : BorderSide.none,
+              ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                onTap: () => _openAsset(context, ref, index),
+                onTap: () => isSelectionActive ? _toggleSelection(ref, asset) : _openAsset(context, ref, index),
+                onLongPress: () => _toggleSelection(ref, asset),
                 child: Padding(
                   padding: const EdgeInsets.all(6),
                   child: Row(
                     children: [
                       ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(width: 56, height: 56, child: ThumbnailTile(asset, lockSelection: true)),
+                        child: SizedBox(
+                          width: 56,
+                          height: 56,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ThumbnailTile(asset, lockSelection: true),
+                              _buildSelectionOverlay(context, isSelected),
+                            ],
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -999,16 +1206,29 @@ class _FolderAssetsGridOrList extends ConsumerWidget {
         ),
         itemBuilder: (context, index) {
           final asset = assets[index];
+          final isSelected = selectedAssets.contains(asset);
           return Material(
-            color: cs.surfaceContainer,
-            borderRadius: BorderRadius.circular(10),
+            color: isSelected ? cs.primaryContainer.withValues(alpha: 0.35) : cs.surfaceContainer,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: isSelected ? BorderSide(color: cs.primary, width: 2) : BorderSide.none,
+            ),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              onTap: () => _openAsset(context, ref, index),
+              onTap: () => isSelectionActive ? _toggleSelection(ref, asset) : _openAsset(context, ref, index),
+              onLongPress: () => _toggleSelection(ref, asset),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(child: ThumbnailTile(asset, lockSelection: true)),
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ThumbnailTile(asset, lockSelection: true),
+                        _buildSelectionOverlay(context, isSelected),
+                      ],
+                    ),
+                  ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
                     child: Text(
@@ -1043,11 +1263,23 @@ class _FolderAssetsGridOrList extends ConsumerWidget {
       ),
       itemBuilder: (context, index) {
         final asset = assets[index];
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: GestureDetector(
-            onTap: () => _openAsset(context, ref, index),
-            child: ThumbnailTile(asset, lockSelection: true),
+        final isSelected = selectedAssets.contains(asset);
+        return GestureDetector(
+          onTap: () => isSelectionActive ? _toggleSelection(ref, asset) : _openAsset(context, ref, index),
+          onLongPress: () => _toggleSelection(ref, asset),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border: isSelected ? Border.all(color: cs.primary, width: 2.2) : null,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ThumbnailTile(asset, lockSelection: true),
+                _buildSelectionOverlay(context, isSelected),
+              ],
+            ),
           ),
         );
       },
