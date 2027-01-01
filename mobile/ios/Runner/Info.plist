@@ -14,7 +14,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>$(DEVELOPMENT_LANGUAGE)</string>
     <key>CFBundleDisplayName</key>
-    <string>${PRODUCT_NAME}</string>
+    <string>Immich Multi</string>
     <key>CFBundleDocumentTypes</key>
     <array>
       <dict>
@@ -100,7 +100,7 @@
         <string>Deep Link</string>
         <key>CFBundleURLSchemes</key>
         <array>
-          <string>immich</string>
+          <string>immich-multi</string>
         </array>
       </dict>
     </array>

@@ -15,7 +15,17 @@ on:
         required: false
         default: ''
       publish_release:
-        description: 'Publish APK to GitHub Releases (for In-App Updater)'
+        description: 'Publish APK / IPA to GitHub Releases (for In-App Updater)'
+        type: boolean
+        required: false
+        default: true
+      build_android:
+        description: 'Build Android APK'
+        type: boolean
+        required: false
+        default: true
+      build_ios:
+        description: 'Build iOS unsigned IPA'
         type: boolean
         required: false
         default: true
@@ -28,9 +38,12 @@ permissions:
   contents: write
 
 jobs:
-  build-android-apk:
-    name: Build Android APK (Multi-Account)
+  prepare:
+    name: Prepare Release Metadata
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      base_ver: ${{ steps.version.outputs.base_ver }}
 
     steps:
       - name: Checkout repository
@@ -44,12 +57,22 @@ jobs:
           if [ -n "${{ inputs.release_tag }}" ]; then
             TAG="${{ inputs.release_tag }}"
           else
-            LAST_NUM=$(git ls-remote --tags origin "refs/tags/v${BASE_VER}-multi.*"               | awk -F'multi.' '{print $2}'               | sed 's/\^{}//'               | grep -E '^[0-9]+$'               | sort -n               | tail -n 1 || true)
+            LAST_NUM=$(git ls-remote --tags origin "refs/tags/v${BASE_VER}-multi.*" | awk -F'multi.' '{print $2}' | sed 's/\^{}//' | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true)
             NEXT_NUM=$(( ${LAST_NUM:-0} + 1 ))
             TAG="v${BASE_VER}-multi.${NEXT_NUM}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "base_ver=${BASE_VER}" >> "$GITHUB_OUTPUT"
+
+  build-android-apk:
+    name: Build Android APK (Multi-Account)
+    needs: prepare
+    if: ${{ github.event_name == 'push' || inputs.build_android != false }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Restore Rust cache
         uses: actions/cache@v4
@@ -129,7 +152,7 @@ jobs:
           set -o pipefail
           mise exec -- flutter build apk --release \
             --dart-define=UPDATE_REPO=${{ github.repository }} \
-            --dart-define=MULTI_BUILD_TAG=${{ steps.version.outputs.tag }} 2>&1 | tee build_apk.log || {
+            --dart-define=MULTI_BUILD_TAG=${{ needs.prepare.outputs.tag }} 2>&1 | tee build_apk.log || {
               tail -n 35 build_apk.log | grep -v "^$" | while IFS= read -r line; do
                 echo "::error::BUILD: $line"
               done
@@ -137,25 +160,118 @@ jobs:
             }
 
           mkdir -p dist-apk
-          cp build/app/outputs/flutter-apk/app-release.apk "dist-apk/immich-multi-${{ steps.version.outputs.tag }}-universal.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-apk/immich-multi-${{ needs.prepare.outputs.tag }}-universal.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: immich-multi-${{ steps.version.outputs.tag }}-apk
+          name: immich-multi-${{ needs.prepare.outputs.tag }}-apk
           path: mobile/dist-apk/*.apk
 
+  build-ios-ipa:
+    name: Build iOS Unsigned IPA (Multi-Account)
+    needs: prepare
+    if: ${{ github.event_name == 'push' || inputs.build_ios != false }}
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore Rust cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: multi-rust-ios-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'native/Cargo.lock') }}
+          restore-keys: |
+            multi-rust-ios-${{ runner.os }}-
+
+      - name: Setup Mise (Flutter, Node, Rust)
+        uses: jdx/mise-action@v2
+        with:
+          working_directory: ./mobile
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Restore CocoaPods cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            mobile/ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: multi-pods-${{ runner.os }}-${{ hashFiles('mobile/ios/Podfile.lock') }}
+          restore-keys: |
+            multi-pods-${{ runner.os }}-
+
+      - name: Install Mobile Dependencies
+        run: mise //mobile:install:ci
+
+      - name: Generate OpenAPI, Drift, Pigeon & Translations
+        run: mise //mobile:codegen
+
+      - name: Build iOS Unsigned Release
+        working-directory: ./mobile
+        run: |
+          set -o pipefail
+          mise exec -- flutter build ios --release --no-codesign \
+            --dart-define=UPDATE_REPO=${{ github.repository }} \
+            --dart-define=MULTI_BUILD_TAG=${{ needs.prepare.outputs.tag }} 2>&1 | tee build_ios.log || {
+              tail -n 40 build_ios.log | grep -v "^$" | while IFS= read -r line; do
+                echo "::error::IOS_BUILD: $line"
+              done
+              exit 1
+            }
+
+      - name: Package Unsigned IPA
+        working-directory: ./mobile
+        run: |
+          APP_PATH=$(find build/ios/iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::No .app bundle found in build/ios/iphoneos"
+            exit 1
+          fi
+          rm -rf dist-ipa
+          mkdir -p dist-ipa/Payload
+          cp -R "$APP_PATH" dist-ipa/Payload/
+          (cd dist-ipa && zip -qry "immich-multi-${{ needs.prepare.outputs.tag }}-unsigned.ipa" Payload)
+          rm -rf dist-ipa/Payload
+          ls -lh dist-ipa/*.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: immich-multi-${{ needs.prepare.outputs.tag }}-ipa
+          path: mobile/dist-ipa/*.ipa
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-android-apk, build-ios-ipa]
+    if: ${{ always() && (needs.build-android-apk.result == 'success' || needs.build-ios-ipa.result == 'success') && (github.event_name == 'push' || inputs.publish_release != false) }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: immich-multi-*
+          merge-multiple: true
+          path: release-assets
+
       - name: Publish GitHub Release for In-App Updater
-        if: ${{ github.event_name == 'push' || inputs.publish_release != false }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: Immich Multi-Account ${{ steps.version.outputs.tag }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: Immich Multi-Account ${{ needs.prepare.outputs.tag }}
           body: |
-            ### Immich Multi-Account for Android Tablet (`${{ steps.version.outputs.tag }}`)
-            - ฐานโค้ดจาก Immich ต้นฉบับ `v${{ steps.version.outputs.base_ver }}`
+            ### Immich Multi-Account (`${{ needs.prepare.outputs.tag }}`)
+            - ฐานโค้ดจาก Immich ต้นฉบับ `v${{ needs.prepare.outputs.base_ver }}`
+            - Android: ไฟล์ `.apk` สำหรับติดตั้งบนแท็บเล็ต/มือถือ ใช้ bundle ID `app.alextran.immich.multi` ติดตั้งคู่กับ Immich ทางการได้
+            - iOS: ไฟล์ `.ipa` แบบ unsigned สำหรับลงทับผ่าน SideStore / Sideloadly ข้อมูลและบัญชีที่ล็อกอินไว้ทุกบัญชีจะอยู่ครบ ไม่ต้องล็อกอินใหม่
             - รองรับหลายบัญชีแบบแยกฐานข้อมูล SQLite (`DB-per-Account`) สลับได้ทันทีโดยไม่ล้างแคช
             - ใช้ UI เดิมของ Immich 100% เพิ่มเฉพาะส่วนสลับบัญชีและ In-App Updater ในหน้าต่างโปรไฟล์
-            - ติดตั้งคู่กับแอป Immich ทางการได้ (`app.alextran.immich.multi`)
-          files: mobile/dist-apk/*.apk
+          files: release-assets/*
           make_latest: true

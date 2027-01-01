@@ -30,6 +30,9 @@ class GitHubReleaseInfo {
   final String? apkDownloadUrl;
   final String? apkFileName;
   final int? apkSizeBytes;
+  final String? ipaDownloadUrl;
+  final String? ipaFileName;
+  final int? ipaSizeBytes;
   final bool isNewer;
 
   const GitHubReleaseInfo({
@@ -40,6 +43,9 @@ class GitHubReleaseInfo {
     this.apkDownloadUrl,
     this.apkFileName,
     this.apkSizeBytes,
+    this.ipaDownloadUrl,
+    this.ipaFileName,
+    this.ipaSizeBytes,
     required this.isNewer,
   });
 }
@@ -55,9 +61,9 @@ class InAppUpdaterService {
       final response = await http
           .get(
             uri,
-            headers: const {
+            headers: {
               'Accept': 'application/vnd.github+json',
-              'User-Agent': 'immich-multi-account-android',
+              'User-Agent': Platform.isIOS ? 'immich-multi-account-ios' : 'immich-multi-account-android',
             },
           )
           .timeout(const Duration(seconds: 10));
@@ -94,6 +100,19 @@ class InAppUpdaterService {
         chosenApk ??= asset;
       }
 
+      Map<String, dynamic>? chosenIpa;
+      for (final asset in assets) {
+        final name = ((asset['name'] as String?) ?? '').toLowerCase();
+        if (!name.endsWith('.ipa')) {
+          continue;
+        }
+        chosenIpa ??= asset;
+        if (name.contains('unsigned')) {
+          chosenIpa = asset;
+          break;
+        }
+      }
+
       final newer = _isRemoteNewer(
         remoteTag: tagName,
         currentVersion: packageInfo.version,
@@ -108,6 +127,9 @@ class InAppUpdaterService {
         apkDownloadUrl: chosenApk?['browser_download_url'] as String?,
         apkFileName: chosenApk?['name'] as String?,
         apkSizeBytes: chosenApk?['size'] as int?,
+        ipaDownloadUrl: chosenIpa?['browser_download_url'] as String?,
+        ipaFileName: chosenIpa?['name'] as String?,
+        ipaSizeBytes: chosenIpa?['size'] as int?,
         isNewer: newer,
       );
     } catch (error, stack) {
@@ -337,6 +359,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
   Widget build(BuildContext context) {
     final release = _release;
     final hasUpdate = release?.isNewer == true;
+    final isIOS = Platform.isIOS;
     final colorScheme = context.colorScheme;
 
     return AlertDialog(
@@ -372,9 +395,12 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (release.apkSizeBytes != null) ...[
+                if ((isIOS ? release.ipaSizeBytes : release.apkSizeBytes) != null) ...[
                   const SizedBox(height: 4),
-                  Text('ขนาดไฟล์: ${formatBytes(release.apkSizeBytes!)}', style: context.textTheme.bodySmall),
+                  Text(
+                    'ขนาดไฟล์: ${formatBytes((isIOS ? release.ipaSizeBytes : release.apkSizeBytes)!)}',
+                    style: context.textTheme.bodySmall,
+                  ),
                 ],
                 if (release.changelog.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -397,7 +423,9 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                     borderRadius: const BorderRadius.all(Radius.circular(10)),
                   ),
                   child: Text(
-                    'ข้อมูลและบัญชีที่ล็อกอินไว้ทุกบัญชีจะอยู่ครบ ไม่ต้องล็อกอินใหม่',
+                    isIOS
+                        ? 'ดาวน์โหลดไฟล์ .ipa แล้วลงทับผ่าน SideStore / Sideloadly ข้อมูลและบัญชีที่ล็อกอินไว้ทุกบัญชีจะอยู่ครบ ไม่ต้องล็อกอินใหม่'
+                        : 'ข้อมูลและบัญชีที่ล็อกอินไว้ทุกบัญชีจะอยู่ครบ ไม่ต้องล็อกอินใหม่',
                     style: context.textTheme.bodySmall?.copyWith(color: Colors.green.shade400),
                   ),
                 ),
@@ -424,7 +452,17 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
           onPressed: _downloading ? null : () => Navigator.of(context).pop(),
           child: const Text('ปิด'),
         ),
-        if (!_checking && !_downloading && release != null && release.apkDownloadUrl != null && hasUpdate)
+        if (!_checking && !_downloading && release != null && hasUpdate && isIOS)
+          FilledButton(
+            onPressed: () => unawaited(
+              launchUrl(
+                Uri.parse(release.ipaDownloadUrl ?? release.htmlUrl),
+                mode: LaunchMode.externalApplication,
+              ),
+            ),
+            child: const Text('ดาวน์โหลด .ipa'),
+          )
+        else if (!_checking && !_downloading && release != null && release.apkDownloadUrl != null && hasUpdate && !isIOS)
           FilledButton(
             onPressed: _startDownloadAndInstall,
             child: const Text('ดาวน์โหลดและติดตั้ง'),

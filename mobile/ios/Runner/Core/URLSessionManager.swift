@@ -88,12 +88,82 @@ class URLSessionManager: NSObject {
     cookieQueue.sync { syncAuthCookies() }
   }
 
+  static func clearUrlCache() {
+    urlCache.removeAllCachedResponses()
+  }
+
+  static func clearAllCookiesAndCache() {
+    cookieQueue.sync {
+      isSyncing = true
+      defer { isSyncing = false }
+      for cookie in cookieStorage.cookies ?? [] {
+        cookieStorage.deleteCookie(cookie)
+      }
+      serverUrls = []
+      UserDefaults.group.removeObject(forKey: SERVER_URLS_KEY)
+    }
+    urlCache.removeAllCachedResponses()
+  }
+
+  @discardableResult
+  static func replaceAuthCookies(serverUrls urls: [String], token: String) -> Bool {
+    cookieQueue.sync {
+      let existingAuthCookies = (cookieStorage.cookies ?? []).filter {
+        AuthCookie.names.contains($0.name)
+      }
+      let hosts = Set(urls.compactMap { URL(string: $0)?.host })
+      let tokenChanged = !existingAuthCookies.contains(where: { cookie in
+        cookie.name == AuthCookie.accessToken.name && hosts.contains(cookie.domain) && cookie.value == token
+      })
+
+      isSyncing = true
+      defer { isSyncing = false }
+
+      for cookie in existingAuthCookies {
+        cookieStorage.deleteCookie(cookie)
+      }
+      serverUrls = urls
+      UserDefaults.group.set(urls, forKey: SERVER_URLS_KEY)
+
+      let expiry = Date().addingTimeInterval(COOKIE_EXPIRY_DAYS * 24 * 60 * 60)
+      let values: [(AuthCookie, String)] = [
+        (.accessToken, token),
+        (.isAuthenticated, "true"),
+        (.authType, "password"),
+      ]
+      for serverUrl in urls {
+        guard let url = URL(string: serverUrl), let domain = url.host else { continue }
+        let isSecure = serverUrl.hasPrefix("https")
+        for (cookie, value) in values {
+          var properties: [HTTPCookiePropertyKey: Any] = [
+            .name: cookie.name,
+            .value: value,
+            .domain: domain,
+            .path: "/",
+            .expires: expiry,
+          ]
+          if isSecure { properties[.secure] = "TRUE" }
+          if cookie.httpOnly { properties[.init("HttpOnly")] = "TRUE" }
+          if let httpCookie = HTTPCookie(properties: properties) {
+            cookieStorage.setCookie(httpCookie)
+          }
+        }
+      }
+
+      if tokenChanged {
+        urlCache.removeAllCachedResponses()
+      }
+      return tokenChanged
+    }
+  }
+
   static func clearCookies() {
     cookieQueue.sync {
       for cookie in cookieStorage.cookies ?? [] {
         cookieStorage.deleteCookie(cookie)
       }
     }
+    urlCache.removeAllCachedResponses()
   }
 
   @objc private static func cookiesDidChange(_ notification: Notification) {
