@@ -9,6 +9,7 @@ class ImmichViewController: FlutterViewController {
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
 
+    #if IMMICH_IOS_27_SDK
     guard #available(iOS 27.1, *) else {
         return
     }
@@ -25,5 +26,6 @@ class ImmichViewController: FlutterViewController {
     // Send to Flutter
     let rects = occlusions.map { OcclusionRect(left: $0.minX, top: $0.minY, right: $0.maxX, bottom: $0.maxY) }
     systemOcclusionsApi.onChanged(occlusions: rects) { _ in }
+    #endif
   }
 }
