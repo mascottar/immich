@@ -172,7 +172,8 @@ jobs:
     name: Build iOS Unsigned IPA (Multi-Account)
     needs: prepare
     if: ${{ github.event_name == 'push' || inputs.build_ios != false }}
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
