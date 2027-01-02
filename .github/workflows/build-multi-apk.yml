@@ -208,8 +208,38 @@ jobs:
           restore-keys: |
             multi-pods-${{ runner.os }}-
 
+      - name: Select newest available Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          NEWEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$NEWEST_XCODE" ]; then
+            echo "Selecting $NEWEST_XCODE"
+            sudo xcode-select -s "$NEWEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+
       - name: Install Mobile Dependencies
         run: mise //mobile:install:ci
+
+      - name: Ensure device_info_plus Xcode SDK compatibility
+        run: |
+          XCODE_MAJOR=$(xcodebuild -version | awk '/^Xcode / {split($2, a, "."); print a[1]}')
+          echo "Detected Xcode major version: ${XCODE_MAJOR}"
+          if [ "${XCODE_MAJOR:-0}" -lt 26 ]; then
+            python3 - <<'PY'
+          import glob, re, os
+          pattern = os.path.expanduser("~/.pub-cache/hosted/pub.dev/device_info_plus-*/ios/device_info_plus/Sources/device_info_plus/FPPDeviceInfoPlusPlugin.m")
+          for path in glob.glob(pattern):
+            with open(path, "r", encoding="utf-8") as f:
+              src = f.read()
+            patched = re.sub(r'\[\s*\[NSProcessInfo\s+processInfo\]\s+isiOSAppOnVision\s*\]', 'NO', src)
+            patched = re.sub(r'\[\s*NSProcessInfo\.processInfo\s+isiOSAppOnVision\s*\]', 'NO', patched)
+            if patched != src:
+              with open(path, "w", encoding="utf-8") as f:
+                f.write(patched)
+              print("Patched isiOSAppOnVision for Xcode < 26 in:", path)
+          PY
+          fi
 
       - name: Generate OpenAPI, Drift, Pigeon & Translations
         run: mise //mobile:codegen
